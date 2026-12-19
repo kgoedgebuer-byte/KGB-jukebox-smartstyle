@@ -4,12 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KGB Jukebox</title>
-
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
-
-  <!-- iOS icon -->
   <link rel="apple-touch-icon" href="icon-192.png" />
+  <link rel="icon" href="icon-192.png" type="image/png" />
 </head>
 <body>
   <div class="app">
@@ -22,63 +20,60 @@
     </header>
 
     <section class="card">
-      <h2>🎵 Eigen muziek (op toestel)</h2>
-      <p class="hint">Deze nummers worden niet onthouden na sluiten (veiligheid).</p>
+      <h2>Eigen muziek (bibliotheek op dit toestel)</h2>
+      <p class="hint">Gekozen nummers worden blijvend bewaard in de browseropslag van dit toestel. Ze worden niet geüpload. Wis je de sitegegevens van de browser, dan verdwijnt de bibliotheek.</p>
       <label class="file-button">
         <span>Bestanden kiezen</span>
         <input type="file" id="fileInput" accept="audio/*" multiple />
       </label>
+      <p class="hint" id="libraryInfo">Bibliotheek laden…</p>
+      <p class="status" id="libraryStatus" role="status" aria-live="polite"></p>
+      <div class="playlist-actions">
+        <button id="clearLibraryBtn" class="ghost-btn" type="button">Bibliotheek wissen</button>
+      </div>
     </section>
 
     <section class="card">
-      <h2>🌐 Online & gratis muziek (blijvend)</h2>
-      <p class="hint">Deze playlist wordt bewaard (online URL’s en gratis nummers).</p>
+      <h2>Online &amp; gratis muziek (blijvend)</h2>
+      <p class="hint">Deze playlist wordt bewaard (online URL's en gratis nummers).</p>
       <div class="url-row">
-        <input
-          type="text"
-          id="urlInput"
-          placeholder="Plak een mp3- of stream-URL en druk op ➕"
-        />
-        <button id="addUrlBtn">➕ Voeg toe</button>
+        <input type="text" id="urlInput" placeholder="Plak een mp3- of stream-URL" />
+        <button id="addUrlBtn" type="button">Voeg toe</button>
       </div>
-      <button id="loadFreeBtn" class="ghost-btn">✨ Gratis muziek laden</button>
+      <button id="loadFreeBtn" class="ghost-btn" type="button">Gratis muziek laden</button>
     </section>
 
     <section class="card now-playing">
-      <h2>▶️ Nu speelt</h2>
+      <h2>Nu speelt</h2>
       <div id="currentTitle" class="current-title">Nog niets gekozen</div>
       <audio id="player" controls preload="none"></audio>
-
       <div class="controls-row">
-        <button id="prevBtn" title="Vorige">⏮</button>
-        <button id="playPauseBtn" title="Play/Pause">⏯</button>
-        <button id="nextBtn" title="Volgende">⏭</button>
-        <button id="shuffleBtn" title="Shuffle">🔀</button>
+        <button id="prevBtn" type="button" title="Vorige" aria-label="Vorige">&#9198;</button>
+        <button id="playPauseBtn" type="button" title="Play/Pause" aria-label="Afspelen of pauzeren">&#9199;</button>
+        <button id="nextBtn" type="button" title="Volgende" aria-label="Volgende">&#9197;</button>
+        <button id="shuffleBtn" type="button" title="Shuffle" aria-label="Willekeurig nummer">&#128256;</button>
       </div>
-
       <div class="slider-row">
-        <label>
-          🔊 Volume
+        <label>Volume
           <input type="range" id="volume" min="0" max="1" step="0.01" value="0.8" />
         </label>
       </div>
     </section>
 
     <section class="card">
-      <h2>📜 Playlist</h2>
+      <h2>Playlist</h2>
       <ul id="playlist" class="playlist"></ul>
       <div class="playlist-actions">
-        <button id="clearBtn" class="ghost-btn">🗑 Wis online playlist</button>
+        <button id="clearBtn" class="ghost-btn" type="button">Wis online playlist</button>
       </div>
     </section>
 
     <section class="card">
-      <h2>🎧 Spotify</h2>
+      <h2>Spotify</h2>
       <p class="hint">Opent de Spotify-app of webplayer.</p>
-      <button id="spotifyBtn" class="primary-btn">Open Spotify</button>
+      <button id="spotifyBtn" class="primary-btn" type="button">Open Spotify</button>
     </section>
   </div>
-
   <script src="script.js"></script>
 </body>
 </html>

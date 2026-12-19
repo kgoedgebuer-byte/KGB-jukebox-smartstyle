@@ -227,3 +227,11 @@ audio {
 .theme-dot.selected {
   box-shadow: 0 0 0 2px var(--accent-color);
 }
+
+.status { margin: 8px 0 0; font-size: 12px; min-height: 16px; }
+.track-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.delete-btn {
+  margin-left: 8px; border: 1px solid var(--border-soft); background: white;
+  border-radius: 999px; padding: 4px 10px; font-size: 11px; cursor: pointer; flex: none;
+}
+.playlist li.empty { cursor: default; opacity: 0.75; }
