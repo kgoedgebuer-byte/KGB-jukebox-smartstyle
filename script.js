@@ -13,6 +13,7 @@ const addUrlBtn = document.getElementById("addUrlBtn");
 const loadFreeBtn = document.getElementById("loadFreeBtn");
 const clearBtn = document.getElementById("clearBtn");
 const clearLibraryBtn = document.getElementById("clearLibraryBtn");
+const dedupeLibraryBtn = document.getElementById("dedupeLibraryBtn");
 const libraryInfoEl = document.getElementById("libraryInfo");
 const libraryStatusEl = document.getElementById("libraryStatus");
 const spotifyBtn = document.getElementById("spotifyBtn");
@@ -201,6 +202,25 @@ async function clearLibrary() {
   renderPlaylist(); updateLibraryInfo();
   setStatus("Bibliotheek gewist. Online nummers zijn blijven staan.");
 }
+
+async function dedupeLibrary() {
+  const local = tracks.filter((t) => t.type === "local");
+  if (!local.length) { setStatus("Je bibliotheek is leeg."); return; }
+  const seen = new Map(); const dupes = [];
+  for (const t of local) {
+    const key = t.name.toLowerCase().replace(/\.[a-z0-9]+$/i, "").replace(/\s+/g, " ").trim();
+    if (seen.has(key)) dupes.push(t); else seen.set(key, t);
+  }
+  if (!dupes.length) { setStatus("Geen dubbele nummers gevonden."); return; }
+  if (!window.confirm(`${dupes.length} dubbele nummer${dupes.length === 1 ? "" : "s"} gevonden. Van elk nummer blijft één exemplaar staan. Dubbels verwijderen?`)) return;
+  const dupeIds = new Set(dupes.map((t) => t.id));
+  for (const t of dupes) { try { await library.remove(t.id); } catch {} }
+  if (tracks[currentIndex] && dupeIds.has(tracks[currentIndex].id)) stopPlayback();
+  tracks = tracks.filter((t) => !dupeIds.has(t.id));
+  currentIndex = -1;
+  renderPlaylist(); updateLibraryInfo();
+  setStatus(`${dupes.length} dubbele nummer${dupes.length === 1 ? "" : "s"} verwijderd.`);
+}
 function renderPlaylist() {
   playlistEl.innerHTML = "";
   if (!tracks.length) {
@@ -289,6 +309,7 @@ clearBtn.onclick = () => {
   setStatus("Online playlist gewist. Je eigen bibliotheek is blijven staan.");
 };
 if (clearLibraryBtn) clearLibraryBtn.onclick = clearLibrary;
+if (dedupeLibraryBtn) dedupeLibraryBtn.onclick = dedupeLibrary;
 prevBtn.onclick = () => { if (tracks.length) playTrack(currentIndex <= 0 ? tracks.length - 1 : currentIndex - 1); };
 nextBtn.onclick = () => { if (tracks.length) playTrack((currentIndex + 1) % tracks.length); };
 shuffleBtn.onclick = () => { if (tracks.length) playTrack(Math.floor(Math.random() * tracks.length)); };
