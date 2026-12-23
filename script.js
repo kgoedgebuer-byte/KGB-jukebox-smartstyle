@@ -55,12 +55,121 @@ const THEMES = [
   { bg: "#d9f0ff", accent: "#2b9cff" }, { bg: "#e7ffd9", accent: "#6abf00" },
   { bg: "#ffd9e7", accent: "#ff4d7a" }, { bg: "#d9fff9", accent: "#00a89c" }
 ];
+// Pastelkleuren: zelfde palet als SmartCalendar (SmartShop-kleuren)
+const PASTEL_BG_CHOICES = ["#FCE4EC","#E1BEE7","#BBDEFB","#C8E6C9","#FFF9C4","#FFE0B2","#B2EBF2","#FFFFFF",
+  "#F8BBD0","#B3E5FC","#B2DFDB","#F0F4C3","#FFCDD2","#EEEEEE","#FFC1E3","#D1C4E9","#D7CCC8",
+  "#DCEDC8","#FFF59D","#A5D6A7","#FFAB91","#CE93D8","#80DEEA","#B0BEC5","#CFD8DC","#FFFDE7",
+  "#FFE57F","#FFCCBC","#E6EE9C","#C5CAE9","#FFF8E1"];
+const PASTEL_BORDER_CHOICES = ["#F48FB1","#CE93D8","#90CAF9","#A5D6A7","#FFF59D","#FFAB91","#80DEEA",
+  "#F8BBD0","#E1BEE7","#BBDEFB","#B3E5FC","#B2DFDB","#C8E6C9","#F0F4C3","#FFF9C4","#FFE0B2",
+  "#FFCDD2","#EEEEEE","#FFC1E3","#B2EBF2","#D1C4E9","#D7CCC8","#DCEDC8","#B0BEC5","#CFD8DC",
+  "#FFFDE7","#FFE57F","#FFCCBC","#E6EE9C","#C5CAE9","#FFF8E1"];
+let pastelColors = { bg: "#FCE4EC", border: "#F48FB1" };
+function hexRgb(hex) {
+  const h = String(hex || "").replace("#", "");
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return null;
+  return [0, 2, 4].map((i) => parseInt(h.substring(i, i + 2), 16));
+}
+function rgbHex(rgb) {
+  return "#" + rgb.map((c) => Math.max(0, Math.min(255, Math.round(c))).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+function mixHex(a, b, t) {
+  const A = hexRgb(a), B = hexRgb(b);
+  if (!A || !B) return a;
+  return rgbHex(A.map((c, i) => c + (B[i] - c) * t));
+}
+function luminance(hex) {
+  const rgb = hexRgb(hex); if (!rgb) return 1;
+  const f = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]);
+}
+function contrastRatio(a, b) {
+  const l1 = luminance(a), l2 = luminance(b);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+// Maak van de randkleur een accent dat met witte tekst leesbaar blijft (>= 4,5:1)
+function accentFromBorder(border) {
+  let accent = border;
+  for (let i = 0; i < 24 && contrastRatio(accent, "#FFFFFF") < 4.5; i++) accent = mixHex(accent, "#000000", 0.12);
+  return accent;
+}
+// Eigen achtergrondkleur wordt zacht pastel gemaakt, zodat donkere tekst leesbaar blijft
+function softenBg(hex) {
+  let bg = hex;
+  for (let i = 0; i < 24 && contrastRatio(bg, "#263238") < 7; i++) bg = mixHex(bg, "#FFFFFF", 0.18);
+  return bg;
+}
+function applyPastelColors() {
+  if (themeMode !== "pastel") return;
+  const bg = softenBg(pastelColors.bg);
+  const border = pastelColors.border;
+  const root = document.documentElement.style;
+  root.setProperty("--bg-color", bg);
+  root.setProperty("--bg-gradient", `linear-gradient(160deg, ${bg} 0%, ${mixHex(bg, border, 0.35)} 55%, ${mixHex(bg, "#FFFFFF", 0.45)} 100%)`);
+  root.setProperty("--border-soft", border);
+  root.setProperty("--arch-border", border);
+  root.setProperty("--accent-2", border);
+  root.setProperty("--accent-color", accentFromBorder(border));
+  root.setProperty("--on-accent", "#FFFFFF");
+  root.setProperty("--accent-soft", mixHex(border, "#FFFFFF", 0.55));
+  root.setProperty("--surface-soft", mixHex(bg, "#FFFFFF", 0.35));
+  root.setProperty("--surface-faint", mixHex(bg, "#FFFFFF", 0.75));
+  const rgb = hexRgb(border);
+  if (rgb) root.setProperty("--arch-glow", `rgba(${rgb[0]},${rgb[1]},${rgb[2]},.45)`);
+  root.setProperty("--pastel-1", mixHex(bg, "#FFFFFF", 0.25));
+  root.setProperty("--pastel-2", mixHex(border, "#FFFFFF", 0.65));
+  root.setProperty("--pastel-3", mixHex(bg, border, 0.3));
+  root.setProperty("--pastel-4", mixHex(border, "#FFFFFF", 0.82));
+  const meta = document.getElementById("themeColorMeta");
+  if (meta) meta.setAttribute("content", border);
+  updatePastelSelection();
+}
+function savePastelColors() {
+  try { localStorage.setItem("kgb_jukebox_pastel_colors", JSON.stringify(pastelColors)); } catch {}
+}
+function updatePastelSelection() {
+  document.querySelectorAll("[data-pastel-bg]").forEach((b) =>
+    b.classList.toggle("selected", b.dataset.pastelBg.toUpperCase() === pastelColors.bg.toUpperCase()));
+  document.querySelectorAll("[data-pastel-border]").forEach((b) =>
+    b.classList.toggle("selected", b.dataset.pastelBorder.toUpperCase() === pastelColors.border.toUpperCase()));
+  const bgCustom = document.getElementById("pastelBgCustom");
+  const borderCustom = document.getElementById("pastelBorderCustom");
+  if (bgCustom && hexRgb(pastelColors.bg)) bgCustom.value = pastelColors.bg;
+  if (borderCustom && hexRgb(pastelColors.border)) borderCustom.value = pastelColors.border;
+}
+function initPastelColors() {
+  try {
+    const s = JSON.parse(localStorage.getItem("kgb_jukebox_pastel_colors") || "null");
+    if (s && hexRgb(s.bg) && hexRgb(s.border)) pastelColors = { bg: s.bg, border: s.border };
+  } catch {}
+  const bgBox = document.getElementById("pastelBgSwatches");
+  const borderBox = document.getElementById("pastelBorderSwatches");
+  if (bgBox) PASTEL_BG_CHOICES.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "pastel-swatch"; b.style.background = c;
+    b.dataset.pastelBg = c; b.title = c; b.setAttribute("aria-label", "Achtergrondkleur " + c);
+    b.onclick = () => { pastelColors.bg = c; savePastelColors(); applyPastelColors(); };
+    bgBox.appendChild(b);
+  });
+  if (borderBox) PASTEL_BORDER_CHOICES.forEach((c) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "pastel-swatch"; b.style.background = c;
+    b.dataset.pastelBorder = c; b.title = c; b.setAttribute("aria-label", "Randkleur " + c);
+    b.onclick = () => { pastelColors.border = c; savePastelColors(); applyPastelColors(); };
+    borderBox.appendChild(b);
+  });
+  const bgCustom = document.getElementById("pastelBgCustom");
+  if (bgCustom) bgCustom.addEventListener("input", () => { pastelColors.bg = bgCustom.value.toUpperCase(); savePastelColors(); applyPastelColors(); });
+  const borderCustom = document.getElementById("pastelBorderCustom");
+  if (borderCustom) borderCustom.addEventListener("input", () => { pastelColors.border = borderCustom.value.toUpperCase(); savePastelColors(); applyPastelColors(); });
+}
 let currentDotTheme = THEMES[0];
 let themeMode = "pastel";
 function applyTheme(theme) {
   currentDotTheme = theme;
   try { localStorage.setItem("kgb_theme", JSON.stringify(theme)); } catch {}
   if (themeMode !== "klassiek") return;
+  ["--accent-2", "--on-accent", "--border-soft", "--arch-border", "--arch-glow", "--surface-soft", "--surface-faint", "--pastel-1", "--pastel-2", "--pastel-3", "--pastel-4"].forEach((v) => document.documentElement.style.removeProperty(v));
   document.documentElement.style.setProperty("--bg-color", theme.bg);
   document.documentElement.style.setProperty("--bg-gradient", `linear-gradient(180deg, ${theme.bg}, ${theme.bg})`);
   document.documentElement.style.setProperty("--accent-color", theme.accent);
@@ -71,14 +180,15 @@ function applyThemeMode(mode) {
   document.documentElement.dataset.theme = themeMode;
   try { localStorage.setItem("kgb_jukebox_theme_mode", themeMode); } catch {}
   const meta = document.getElementById("themeColorMeta");
-  if (meta) meta.setAttribute("content", themeMode === "pastel" ? "#F48FB1" : themeMode === "donker" ? "#121826" : currentDotTheme.bg);
+  if (meta) meta.setAttribute("content", themeMode === "pastel" ? pastelColors.border : themeMode === "donker" ? "#121826" : currentDotTheme.bg);
   document.querySelectorAll("[data-theme-mode]").forEach((b) => {
     const sel = b.dataset.themeMode === themeMode;
     b.classList.toggle("selected", sel);
     b.setAttribute("aria-pressed", sel ? "true" : "false");
   });
   if (themeMode === "klassiek") applyTheme(currentDotTheme);
-  else ["--bg-color", "--bg-gradient", "--accent-color", "--accent-soft"].forEach((v) => document.documentElement.style.removeProperty(v));
+  else if (themeMode === "pastel") applyPastelColors();
+  else ["--bg-color", "--bg-gradient", "--accent-color", "--accent-soft", "--accent-2", "--on-accent", "--border-soft", "--arch-border", "--arch-glow", "--surface-soft", "--surface-faint", "--pastel-1", "--pastel-2", "--pastel-3", "--pastel-4"].forEach((v) => document.documentElement.style.removeProperty(v));
 }
 function hexToSoft(hex) {
   try {
@@ -101,6 +211,7 @@ function initThemes() {
   currentDotTheme = current;
   let mode = "pastel";
   try { mode = localStorage.getItem("kgb_jukebox_theme_mode") || "pastel"; } catch {}
+  initPastelColors();
   document.querySelectorAll("[data-theme-mode]").forEach((b) => {
     b.onclick = () => applyThemeMode(b.dataset.themeMode);
   });
