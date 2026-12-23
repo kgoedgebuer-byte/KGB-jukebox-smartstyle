@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>KGB Jukebox</title>
+  <meta name="theme-color" id="themeColorMeta" content="#F48FB1" />
   <link rel="manifest" href="manifest.json" />
   <link rel="stylesheet" href="style.css" />
   <link rel="apple-touch-icon" href="icon-192.png" />
@@ -19,6 +20,11 @@
       </div>
       <div class="theme-picker" id="themePicker"></div>
     </header>
+    <div class="theme-mode-row" role="group" aria-label="Thema kiezen">
+      <button class="theme-mode-btn" type="button" data-theme-mode="klassiek">Klassiek</button>
+      <button class="theme-mode-btn" type="button" data-theme-mode="pastel">🌸 Pastel</button>
+      <button class="theme-mode-btn" type="button" data-theme-mode="donker">🌙 Donker</button>
+    </div>
 
     <section class="card">
       <h2>Eigen muziek (bibliotheek op dit toestel)</h2>

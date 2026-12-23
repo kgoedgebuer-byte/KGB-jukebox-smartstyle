@@ -55,11 +55,30 @@ const THEMES = [
   { bg: "#d9f0ff", accent: "#2b9cff" }, { bg: "#e7ffd9", accent: "#6abf00" },
   { bg: "#ffd9e7", accent: "#ff4d7a" }, { bg: "#d9fff9", accent: "#00a89c" }
 ];
+let currentDotTheme = THEMES[0];
+let themeMode = "pastel";
 function applyTheme(theme) {
+  currentDotTheme = theme;
+  try { localStorage.setItem("kgb_theme", JSON.stringify(theme)); } catch {}
+  if (themeMode !== "klassiek") return;
   document.documentElement.style.setProperty("--bg-color", theme.bg);
+  document.documentElement.style.setProperty("--bg-gradient", `linear-gradient(180deg, ${theme.bg}, ${theme.bg})`);
   document.documentElement.style.setProperty("--accent-color", theme.accent);
   document.documentElement.style.setProperty("--accent-soft", hexToSoft(theme.accent));
-  localStorage.setItem("kgb_theme", JSON.stringify(theme));
+}
+function applyThemeMode(mode) {
+  themeMode = ["klassiek", "pastel", "donker"].includes(mode) ? mode : "pastel";
+  document.documentElement.dataset.theme = themeMode;
+  try { localStorage.setItem("kgb_jukebox_theme_mode", themeMode); } catch {}
+  const meta = document.getElementById("themeColorMeta");
+  if (meta) meta.setAttribute("content", themeMode === "pastel" ? "#F48FB1" : themeMode === "donker" ? "#121826" : currentDotTheme.bg);
+  document.querySelectorAll("[data-theme-mode]").forEach((b) => {
+    const sel = b.dataset.themeMode === themeMode;
+    b.classList.toggle("selected", sel);
+    b.setAttribute("aria-pressed", sel ? "true" : "false");
+  });
+  if (themeMode === "klassiek") applyTheme(currentDotTheme);
+  else ["--bg-color", "--bg-gradient", "--accent-color", "--accent-soft"].forEach((v) => document.documentElement.style.removeProperty(v));
 }
 function hexToSoft(hex) {
   try {
@@ -79,7 +98,14 @@ function initThemes() {
     dot.onclick = () => { applyTheme(theme); updateThemeSelection(theme); };
     themePicker.appendChild(dot);
   });
-  applyTheme(current); updateThemeSelection(current);
+  currentDotTheme = current;
+  let mode = "pastel";
+  try { mode = localStorage.getItem("kgb_jukebox_theme_mode") || "pastel"; } catch {}
+  document.querySelectorAll("[data-theme-mode]").forEach((b) => {
+    b.onclick = () => applyThemeMode(b.dataset.themeMode);
+  });
+  applyThemeMode(mode);
+  updateThemeSelection(current);
 }
 function updateThemeSelection(theme) {
   const dots = themePicker.querySelectorAll(".theme-dot");
