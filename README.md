@@ -27,3 +27,15 @@ Persoonlijke muziekspeler in KGB-stijl, gratis te hosten via GitHub Pages.
 - Online/gratis nummers staan als URL's in `localStorage`. Thema's ook.
 - De service worker cachet alleen de app-shell (HTML/CSS/JS/manifest/iconen)
   voor offline openen; audio en de bibliotheek worden niet gecachet.
+
+## Jaartallen ophalen
+
+- "Jaartallen ophalen" in de Playlist zoekt per artiest (deel vóór " - " in de
+  titel) bij de gratis iTunes Search API naar het vroegste releasejaar per
+  nummer, alleen voor nummers zonder bekend jaartal. Tempo ongeveer één
+  zoekopdracht per 3,2 seconden (iTunes-limiet ±20/minuut); bij een 429
+  pauzeert de app en gaat daarna verder of stopt netjes.
+- Gevonden jaren + bron en al gecontroleerde nummers staan in `localStorage`
+  (`kgb_jukebox_track_years`), zodat stoppen en later hervatten kan zonder
+  opnieuw te zoeken. Alleen artiest- en titelnamen gaan naar iTunes; muziek
+  wordt niet geüpload. Niet elk nummer wordt gegarandeerd gevonden.

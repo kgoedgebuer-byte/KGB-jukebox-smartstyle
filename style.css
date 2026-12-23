@@ -346,6 +346,7 @@ body.playing.lights-on .arch-lights span { animation: bulbGlow 2.4s ease-in-out 
 .decade-row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
 .decade-btn { border:1px solid var(--border-soft); background:var(--btn-bg); border-radius:999px; padding:8px 13px; font-size:13px; cursor:pointer; }
 .decade-btn.selected { background:var(--accent-color); color:var(--on-accent); font-weight:700; }
+.track-year { font-size:11px; font-weight:700; padding:2px 7px; border-radius:999px; background:var(--accent-soft); color:var(--text-main); margin-left:6px; white-space:nowrap; }
 .party-start { width:100%; padding:14px; font-size:16px; }
 .party-panel { text-align:center; margin-top:10px; }
 .party-title { font-size:18px; font-weight:700; margin:8px 0 14px; overflow-wrap:anywhere; }

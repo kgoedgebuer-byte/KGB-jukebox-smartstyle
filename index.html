@@ -157,6 +157,12 @@
       <h2>Playlist</h2>
       <div class="decade-row" id="decadeRow" role="group" aria-label="Filter op decennium"></div>
       <p class="hint" id="decadeInfo"></p>
+      <div class="cover-actions" style="justify-content:flex-start">
+        <button id="fetchYearsBtn" class="primary-btn" type="button">Jaartallen ophalen</button>
+        <button id="cancelYearsBtn" class="ghost-btn" type="button" hidden>Stoppen</button>
+      </div>
+      <p class="hint">Zoekt per artiest het jaartal van je nummers op bij iTunes en bewaart dat lokaal op dit toestel, zodat de decenniaknoppen werken. Alleen artiest- en titelnamen gaan naar iTunes; je muziek wordt niet geüpload. Je kunt tussendoor stoppen en later verdergaan.</p>
+      <p class="status" id="yearsStatus" role="status" aria-live="polite"></p>
       <ul id="playlist" class="playlist"></ul>
       <div class="playlist-actions">
         <button id="clearBtn" class="ghost-btn" type="button">Wis online playlist</button>

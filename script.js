@@ -39,6 +39,8 @@ let currentIndex = -1;
 let currentObjectUrl = null;
 let persistRequested = false;
 let decadeFilter = "all";
+let trackYearsCache = null;
+let yearFetchState = null;
 let playQueue = [];
 let playHistory = [];
 let partyMode = false;
@@ -820,6 +822,7 @@ async function loadCovers() {
     if (coverRetryBtn) coverRetryBtn.hidden = false;
   } finally {
     coversLoading = false;
+    tracks.forEach((t) => { delete t._decade; delete t._year; });
     try { renderCovers(); } catch {}
     try { renderPlaylist(); } catch {}
     try { updateNowPlayingCover(); } catch {}
@@ -1361,10 +1364,20 @@ function renderPlaylist() {
     const name = document.createElement("span");
     name.className = "track-name";
     name.textContent = t.name;
+    li.appendChild(name);
+    const year = trackYear(t);
+    if (year) {
+      const yearBadge = document.createElement("span");
+      yearBadge.className = "track-year";
+      yearBadge.textContent = year;
+      const fetched = fetchedYearEntry(t);
+      yearBadge.title = fetched ? "Jaartal opgehaald via " + fetched.source : "Jaartal uit titel of hoes";
+      li.appendChild(yearBadge);
+    }
     const badge = document.createElement("span");
     badge.className = "badge";
     badge.textContent = t.type === "local" ? "eigen" : t.type === "free" ? "free" : "url";
-    li.append(name, badge);
+    li.appendChild(badge);
     const req = document.createElement("button");
     req.type = "button";
     req.className = "request-btn";
@@ -1629,12 +1642,37 @@ function decadeFromText(text) {
   if (short) return 1900 + parseInt(short[1], 10);
   return null;
 }
+function yearFromText(text) {
+  const m = String(text || "").match(/\b(19\d{2}|20[0-2]\d)\b/);
+  return m ? parseInt(m[1], 10) : null;
+}
+// Exact jaartal: eerst uit titel of hoes, anders het opgehaalde jaar.
+function trackYear(track) {
+  if (!track) return null;
+  if (track._year !== undefined) return track._year;
+  let y = yearFromText(track.name);
+  if (y === null) {
+    const cover = coverForTrack(track);
+    if (cover) y = yearFromText(cover.keyword) ?? yearFromText(cover.name);
+  }
+  if (y === null) {
+    const fetched = fetchedYearEntry(track);
+    if (fetched) y = fetched.year;
+  }
+  track._year = y;
+  return y;
+}
 function trackDecade(track) {
   if (track._decade !== undefined) return track._decade;
-  let d = decadeFromText(track.name);
-  if (d === null) {
-    const cover = coverForTrack(track);
-    if (cover) d = decadeFromText(cover.keyword) ?? decadeFromText(cover.name);
+  let d = null;
+  const y = trackYear(track);
+  if (y !== null) d = Math.floor(y / 10) * 10;
+  else {
+    d = decadeFromText(track.name);
+    if (d === null) {
+      const cover = coverForTrack(track);
+      if (cover) d = decadeFromText(cover.keyword) ?? decadeFromText(cover.name);
+    }
   }
   track._decade = d;
   return d;
@@ -1644,11 +1682,15 @@ function updateDecadeInfo() {
   if (!el) return;
   if (!tracks.length) { el.textContent = ""; return; }
   let known = 0;
-  for (const t of tracks) if (trackDecade(t) !== null) known++;
+  for (const t of tracks) if (trackYear(t) !== null || trackDecade(t) !== null) known++;
   const unknown = tracks.length - known;
-  el.textContent = known
-    ? `Jaartal gevonden bij ${known} van ${tracks.length} nummers (uit titel of hoes). Bij ${unknown} nummers is het jaartal onbekend; die staan onder "Onbekend".`
-    : "Er staan geen jaartallen in je titels of hoezen, dus filteren op decennium kan nog niet. Alle nummers staan onder \"Onbekend\".";
+  if (!unknown) {
+    el.textContent = `Jaartal bekend bij alle ${tracks.length} nummers (uit titel, hoes of opgehaald).`;
+  } else if (known) {
+    el.textContent = `Jaartal bekend bij ${known} van ${tracks.length} nummers (uit titel, hoes of opgehaald). Bij ${unknown} nummers is het jaartal nog onbekend; die staan onder "Onbekend". Tik op "Jaartallen ophalen" om ze op te zoeken.`;
+  } else {
+    el.textContent = "Er staan geen jaartallen in je titels of hoezen. Tik op \"Jaartallen ophalen\" om ze per artiest op te zoeken; tot dan staan alle nummers onder \"Onbekend\".";
+  }
 }
 (function initDecades() {
   const row = document.getElementById("decadeRow");
@@ -1866,4 +1908,199 @@ async function cleanupCovers() {
 (function initCleanup() {
   const btn = document.getElementById("cleanupCoversBtn");
   if (btn) btn.onclick = cleanupCovers;
+})();
+
+// --- Jaartallen ophalen van internet ----------------------------------------
+// Gratis, zonder account of API-key: iTunes Search API (CORS *, live getest,
+// releaseDate per nummer). Per artiest één zoekopdracht met entity=song en
+// ruime limit; titels worden genormaliseerd gematcht (zelfde normalisatie als
+// de hoezenkoppeling) en het vroegste releasejaar wint. Alleen matchen als de
+// artiestnaam klopt; bij twijfel geen jaar invullen. Tempo ±3,2 s per artiest
+// (iTunes-limiet ±20 zoekopdrachten/minuut); bij 429 pauzeren en verdergaan,
+// of netjes stoppen met behoud van voortgang. MusicBrainz gaf 503 tijdens het
+// testen en Deezer-zoekresultaten hebben geen releasedatum, dus alleen iTunes.
+// Resultaten + al gecontroleerde nummers staan in localStorage, zodat
+// stoppen/hervatten kan zonder opnieuw te zoeken. Alleen artiest- en
+// titelnamen gaan naar iTunes; muziek wordt niet geüpload.
+const YEARS_STORAGE_KEY = "kgb_jukebox_track_years";
+function loadTrackYears() {
+  if (trackYearsCache) return trackYearsCache;
+  let data = null;
+  try { data = JSON.parse(localStorage.getItem(YEARS_STORAGE_KEY) || "null"); } catch {}
+  trackYearsCache = {
+    years: data && typeof data.years === "object" && data.years ? data.years : {},
+    checked: data && typeof data.checked === "object" && data.checked ? data.checked : {},
+  };
+  return trackYearsCache;
+}
+function saveTrackYears() {
+  try { localStorage.setItem(YEARS_STORAGE_KEY, JSON.stringify(loadTrackYears())); } catch {}
+}
+function trackYearKey(track) {
+  if (track && track.type === "local" && track.id) return "id:" + track.id;
+  return "name:" + matchTokens(track && track.name).join(" ");
+}
+function fetchedYearEntry(track) {
+  const entry = loadTrackYears().years[trackYearKey(track)];
+  return entry && entry.year ? entry : null;
+}
+function titleFromTrackName(name) {
+  let raw = String(name || "").replace(/\.[a-z0-9]+$/i, "").trim();
+  raw = raw.replace(/^\s*(?:cd|disc|kant)?\s*\d{1,3}\s*[-.)]\s*/i, "").trim();
+  const parts = raw.split(/\s+[-–—]\s+/);
+  if (parts.length >= 2) return parts.slice(1).join(" - ").trim();
+  return raw;
+}
+function songTitleNorm(title) {
+  let raw = String(title || "");
+  raw = raw.replace(/[\(\[][^\)\]]*(feat\.?|ft\.?|featuring)[^\)\]]*[\)\]]/gi, " ");
+  const toks = matchTokens(raw);
+  const cut = toks.findIndex((t) => t === "feat" || t === "ft" || t === "featuring");
+  return (cut > 0 ? toks.slice(0, cut) : toks).join(" ");
+}
+function yearCandidates() {
+  const store = loadTrackYears();
+  const byNorm = new Map();
+  let noArtist = 0, alreadyChecked = 0, trackCount = 0;
+  for (const t of tracks) {
+    if (trackYear(t) !== null || trackDecade(t) !== null) continue;
+    const artist = artistFromTrackName(t.name);
+    if (!artist) { noArtist++; continue; }
+    if (store.checked[trackYearKey(t)]) { alreadyChecked++; continue; }
+    const norm = matchTokens(artist).join(" ");
+    if (!byNorm.has(norm)) byNorm.set(norm, { artist, norm, tracks: [] });
+    byNorm.get(norm).tracks.push(t);
+    trackCount++;
+  }
+  const groups = [...byNorm.values()]
+    .sort((a, b) => b.tracks.length - a.tracks.length || a.artist.localeCompare(b.artist, "nl"));
+  return { groups, noArtist, alreadyChecked, trackCount };
+}
+async function findItunesYears(artist, signal) {
+  const url = "https://itunes.apple.com/search?term=" + encodeURIComponent(artist) +
+    "&media=music&entity=song&limit=200&country=BE";
+  const res = await fetchWithTimeout(url, 15000, signal);
+  if (res.status === 429) { const e = new Error("iTunes-limiet"); e.rateLimited = true; throw e; }
+  if (!res.ok) throw new Error("iTunes gaf " + res.status);
+  const data = await res.json();
+  const maxYear = new Date().getFullYear() + 1;
+  const byTitle = new Map();
+  for (const r of data.results || []) {
+    if (!r || !r.trackName || !artistNameMatches(artist, r.artistName)) continue;
+    const year = parseInt(String(r.releaseDate || "").slice(0, 4), 10);
+    if (!year || year < 1900 || year > maxYear) continue;
+    const key = songTitleNorm(r.trackName);
+    if (!key) continue;
+    if (!byTitle.has(key) || year < byTitle.get(key)) byTitle.set(key, year);
+  }
+  return byTitle;
+}
+function setYearsStatus(msg) {
+  const el = document.getElementById("yearsStatus");
+  if (el) el.textContent = msg;
+}
+async function fetchTrackYears() {
+  if (yearFetchState) return;
+  const fetchBtn = document.getElementById("fetchYearsBtn");
+  const cancelBtn = document.getElementById("cancelYearsBtn");
+  const { groups, noArtist, alreadyChecked, trackCount } = yearCandidates();
+  if (!groups.length) {
+    if (!tracks.length) setYearsStatus("Je bibliotheek is nog leeg, dus er zijn geen jaartallen op te halen.");
+    else if (alreadyChecked) setYearsStatus(`Alle nummers zonder jaartal zijn al gecontroleerd bij iTunes (${alreadyChecked} niet gevonden${noArtist ? `, ${noArtist} zonder artiest in de titel` : ""}). Die blijven onder "Onbekend" staan.`);
+    else setYearsStatus("Alle nummers hebben al een jaartal, of er staat geen artiest in de titels (Artiest - Nummer).");
+    return;
+  }
+  if (navigator.onLine === false) {
+    setYearsStatus("Je bent offline. Verbind met internet en tik opnieuw op Jaartallen ophalen.");
+    return;
+  }
+  const minutes = Math.max(1, Math.ceil(groups.length * 3.2 / 60));
+  const ok = window.confirm(
+    `Jaartallen zoeken voor ${trackCount} nummer${trackCount === 1 ? "" : "s"} van ${groups.length} artiest${groups.length === 1 ? "" : "en"}.\n\n` +
+    "Per artiest wordt bij iTunes gezocht naar het jaartal van je nummers. Alleen artiest- en " +
+    "titelnamen gaan naar iTunes; je muziek wordt niet geüpload. Gevonden jaren worden lokaal " +
+    "op dit toestel bewaard.\n\n" +
+    `Dit duurt ongeveer ${minutes} minuut${minutes === 1 ? "" : "en"}; je kunt tussendoor stoppen ` +
+    "en later verdergaan, opgehaalde jaren blijven bewaard. Niet elk nummer wordt gegarandeerd " +
+    "gevonden. Doorgaan?");
+  if (!ok) return;
+  await requestPersistence();
+  const ctrl = new AbortController();
+  yearFetchState = { ctrl, cancelled: false };
+  if (fetchBtn) fetchBtn.disabled = true;
+  if (cancelBtn) cancelBtn.hidden = false;
+  const store = loadTrackYears();
+  let found = 0, notFound = 0, failed = 0, done = 0, ratePauses = 0;
+  let offline = false, rateStopped = false;
+  const total = groups.length;
+  try {
+    for (const entry of groups) {
+      if (yearFetchState.cancelled) break;
+      setYearsStatus(`Jaartallen ophalen… ${done} van ${total} artiesten · ${entry.artist} · ${found} gevonden`);
+      let byTitle = null;
+      while (byTitle === null) {
+        try {
+          byTitle = await findItunesYears(entry.artist, ctrl.signal);
+        } catch (err) {
+          if (yearFetchState.cancelled) break;
+          if (err && err.rateLimited) {
+            if (ratePauses >= 2) { rateStopped = true; break; }
+            ratePauses++;
+            setYearsStatus(`iTunes vraagt even pauze (te veel zoekopdrachten). 60 seconden wachten en dan verder met ${entry.artist}… Je kunt ook stoppen; opgehaalde jaren blijven bewaard.`);
+            await sleepCancellable(60000, ctrl.signal);
+            if (yearFetchState.cancelled) break;
+            continue;
+          }
+          if (navigator.onLine === false) { offline = true; break; }
+          failed += entry.tracks.length;
+          break;
+        }
+      }
+      if (yearFetchState.cancelled || offline || rateStopped) break;
+      if (byTitle !== null) {
+        for (const t of entry.tracks) {
+          const key = trackYearKey(t);
+          const year = byTitle.get(songTitleNorm(titleFromTrackName(t.name)));
+          if (year) {
+            store.years[key] = { year, source: "iTunes" };
+            found++;
+          } else {
+            notFound++;
+          }
+          store.checked[key] = Date.now();
+          delete t._year; delete t._decade;
+        }
+        saveTrackYears();
+      }
+      done++;
+      setYearsStatus(`Jaartallen ophalen… ${done} van ${total} artiesten · ${found} gevonden`);
+      if (done % 5 === 0) renderPlaylist();
+      // Netjes tempo: iTunes staat ongeveer 20 zoekopdrachten per minuut toe.
+      if (done < total && !yearFetchState.cancelled) {
+        await sleepCancellable(3200, ctrl.signal);
+      }
+    }
+  } finally {
+    const wasCancelled = yearFetchState && yearFetchState.cancelled;
+    yearFetchState = null;
+    if (fetchBtn) fetchBtn.disabled = false;
+    if (cancelBtn) cancelBtn.hidden = true;
+    renderPlaylist();
+    const parts = [];
+    if (found) parts.push(`${found} jaartal${found === 1 ? "" : "len"} gevonden en lokaal bewaard`);
+    if (notFound) parts.push(`${notFound} niet gevonden bij iTunes`);
+    if (failed) parts.push(`${failed} mislukt`);
+    if (offline) parts.push("gestopt omdat je offline bent; tik later opnieuw op Jaartallen ophalen voor de rest");
+    else if (rateStopped) parts.push("gestopt omdat iTunes een langere pauze vraagt; probeer het over een tijdje opnieuw, de rest wordt dan verder opgehaald");
+    else if (wasCancelled) parts.push("gestopt op jouw verzoek; opgehaalde jaren blijven bewaard en de rest kan later verder");
+    setYearsStatus(parts.length ? parts.join(" · ") + "." : "Geen jaartallen opgehaald.");
+  }
+}
+(function initYears() {
+  const fetchBtn = document.getElementById("fetchYearsBtn");
+  const cancelBtn = document.getElementById("cancelYearsBtn");
+  if (fetchBtn) fetchBtn.onclick = fetchTrackYears;
+  if (cancelBtn) cancelBtn.onclick = () => {
+    if (yearFetchState) { yearFetchState.cancelled = true; yearFetchState.ctrl.abort(); }
+  };
 })();
