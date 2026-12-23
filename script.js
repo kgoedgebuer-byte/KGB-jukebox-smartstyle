@@ -28,6 +28,8 @@ const clearCoversBtn = document.getElementById("clearCoversBtn");
 const coverRetryBtn = document.getElementById("coverRetryBtn");
 const coverPackageInput = document.getElementById("coverPackageInput");
 const clearKeywordlessCoversBtn = document.getElementById("clearKeywordlessCoversBtn");
+const fetchArtistPhotosBtn = document.getElementById("fetchArtistPhotosBtn");
+const cancelArtistPhotosBtn = document.getElementById("cancelArtistPhotosBtn");
 const currentCoverEl = document.getElementById("currentCover");
 let tracks = [];
 let covers = [];
@@ -561,6 +563,12 @@ function renderCovers() {
       cnt.className = "cover-count";
       cnt.textContent = count === 0 ? "nog niet gekoppeld" : `${count} nummer${count === 1 ? "" : "s"}`;
       item.append(img, kw, cnt);
+      if (c.source) {
+        const src = document.createElement("div");
+        src.className = "cover-count";
+        src.textContent = "Bron: " + c.source;
+        item.appendChild(src);
+      }
       item.onclick = () => { editingCoverId = c.id; renderCoverEditor(); };
       coverGalleryEl.appendChild(item);
     });
@@ -590,7 +598,7 @@ function renderCoverEditor() {
   saveBtn.type = "button"; saveBtn.className = "primary-btn"; saveBtn.textContent = "Bewaren";
   saveBtn.onclick = async () => {
     cover.keyword = input.value.trim();
-    try { await coverDb.put({ id: cover.id, name: cover.name, size: cover.size, origSize: cover.origSize, keyword: cover.keyword, addedAt: cover.addedAt, blob: cover.blob }); } catch {}
+    try { await coverDb.put({ id: cover.id, name: cover.name, size: cover.size, origSize: cover.origSize, keyword: cover.keyword, addedAt: cover.addedAt, blob: cover.blob, source: cover.source || "", sourceUrl: cover.sourceUrl || "" }); } catch {}
     editingCoverId = null;
     renderCovers(); renderPlaylist(); updateNowPlayingCover();
     setCoverStatus(cover.keyword ? `Hoes gekoppeld aan ${linkedCount(cover)} nummer(s) met "${cover.keyword}".` : "Trefwoord gewist; deze hoes hangt nu nergens aan.");
@@ -611,6 +619,12 @@ function renderCoverEditor() {
   closeBtn.onclick = () => { editingCoverId = null; renderCoverEditor(); };
   actions.append(saveBtn, delBtn, closeBtn);
   coverEditorEl.append(box, actions);
+  if (cover.source) {
+    const srcLine = document.createElement("p");
+    srcLine.className = "hint";
+    srcLine.textContent = "Bron: " + cover.source + (cover.sourceUrl ? " · " + cover.sourceUrl : "");
+    coverEditorEl.appendChild(srcLine);
+  }
   // Bij een niet-gekoppelde hoes: lijkende nummertitels als suggestie.
   if (cover.keyword && linkedCount(cover) === 0) {
     const suggestions = coverSuggestions(cover, 3);
@@ -627,7 +641,7 @@ function renderCoverEditor() {
         btn.textContent = `${s.title}  →  "${s.keyword}"` + (s.reason ? ` (${s.reason})` : "");
         btn.onclick = async () => {
           cover.keyword = s.keyword;
-          try { await coverDb.put({ id: cover.id, name: cover.name, size: cover.size, origSize: cover.origSize, keyword: cover.keyword, addedAt: cover.addedAt, blob: cover.blob }); } catch {}
+          try { await coverDb.put({ id: cover.id, name: cover.name, size: cover.size, origSize: cover.origSize, keyword: cover.keyword, addedAt: cover.addedAt, blob: cover.blob, source: cover.source || "", sourceUrl: cover.sourceUrl || "" }); } catch {}
           editingCoverId = null;
           renderCovers(); renderPlaylist(); updateNowPlayingCover();
           setCoverStatus(`Hoes gekoppeld aan ${linkedCount(cover)} nummer(s) met "${cover.keyword}".`);
@@ -654,7 +668,7 @@ async function loadCovers() {
     covers.forEach((c) => { if (c.url) URL.revokeObjectURL(c.url); });
     covers = (records || []).filter((r) => r && r.blob)
       .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))
-      .map((r) => ({ id: r.id, name: r.name, size: r.size, origSize: r.origSize, keyword: r.keyword || "", addedAt: r.addedAt, blob: r.blob, url: URL.createObjectURL(r.blob) }));
+      .map((r) => ({ id: r.id, name: r.name, size: r.size, origSize: r.origSize, keyword: r.keyword || "", addedAt: r.addedAt, blob: r.blob, source: r.source || "", sourceUrl: r.sourceUrl || "", url: URL.createObjectURL(r.blob) }));
     setCoverStatus(covers.length
       ? "Tik op een hoes om het trefwoord in te vullen of aan te passen."
       : "");
@@ -942,6 +956,217 @@ async function clearKeywordlessCovers() {
   setCoverStatus(`${removed} ${hoesWoord(removed)} zonder trefwoord verwijderd.` +
     (failed ? ` ${failed} verwijderen lukte niet; probeer het opnieuw.` : " Hoezen met trefwoord en je muziek zijn blijven staan."));
 }
+
+// --- Artiestenfoto's ophalen van internet -----------------------------------
+// Gratis, zonder account of API-key. Live getest vanuit de browser (CORS *):
+// iTunes Search API + mzstatic-afbeeldingen, en Wikipedia pageimages +
+// Wikimedia-afbeeldingen. MusicBrainz gaf tijdens het testen 503 en wordt
+// daarom niet gebruikt. Alleen de artiestennaam gaat naar de zoekdienst;
+// muziek/bibliotheek blijft op het toestel. Opgehaalde foto's worden lokale
+// hoezen met trefwoord = artiest; bestaande hoezen hebben altijd voorrang.
+let artistFetchState = null;
+function artistFromTrackName(name) {
+  let raw = String(name || "").replace(/\.[a-z0-9]+$/i, "").trim();
+  raw = raw.replace(/^\s*(?:cd|disc|kant)?\s*\d{1,3}\s*[-.)]\s*/i, "").trim();
+  const parts = raw.split(/\s+[-–—]\s+/);
+  if (parts.length < 2) return "";
+  let artist = parts[0].trim().replace(/\s+/g, " ");
+  artist = artist.replace(/^\d{1,3}\s+/, "").trim();
+  if (artist.length < 2 || artist.length > 60) return "";
+  if (/^\d+$/.test(artist)) return "";
+  const norm = matchTokens(artist).join(" ");
+  if (!norm) return "";
+  if (["various artists", "various", "va", "unknown artist", "unknown", "onbekend", "onbekende artiest", "diverse artiesten"].includes(norm)) return "";
+  return artist;
+}
+function artistsWithoutCover() {
+  const byNorm = new Map();
+  for (const t of tracks) {
+    const artist = artistFromTrackName(t.name);
+    if (!artist) continue;
+    const norm = matchTokens(artist).join(" ");
+    if (!byNorm.has(norm)) byNorm.set(norm, { artist, norm, tracks: [] });
+    byNorm.get(norm).tracks.push(t);
+  }
+  const existingKw = covers.map((c) => matchTokens(c.keyword).join(" ")).filter(Boolean);
+  const out = [];
+  for (const entry of byNorm.values()) {
+    // Bestaande hoes heeft voorrang: al gekoppeld, of trefwoord is/lijkt deze artiest.
+    if (entry.tracks.some((t) => coverForTrack(t))) continue;
+    if (existingKw.some((kw) => kw === entry.norm || kw.startsWith(entry.norm + " ") || entry.norm.startsWith(kw + " "))) continue;
+    out.push(entry);
+  }
+  out.sort((a, b) => b.tracks.length - a.tracks.length || a.artist.localeCompare(b.artist, "nl"));
+  return out;
+}
+function fetchWithTimeout(url, ms, signal) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms || 12000);
+  const onAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return fetch(url, { signal: ctrl.signal }).finally(() => {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener("abort", onAbort);
+  });
+}
+function artistNameMatches(candidate, found) {
+  const a = matchTokens(candidate), b = matchTokens(found);
+  if (!a.length || !b.length) return false;
+  if (a.join(" ") === b.join(" ")) return true;
+  const contentA = a.filter((t) => !COVER_STOPWORDS.has(t));
+  const setB = new Set(b);
+  return contentA.length > 0 && contentA.every((t) => setB.has(t));
+}
+async function findItunesArtwork(artist, signal) {
+  const url = "https://itunes.apple.com/search?term=" + encodeURIComponent(artist) +
+    "&media=music&entity=album&limit=10&country=BE";
+  const res = await fetchWithTimeout(url, 12000, signal);
+  if (res.status === 429) { const e = new Error("iTunes-limiet"); e.rateLimited = true; throw e; }
+  if (!res.ok) throw new Error("iTunes gaf " + res.status);
+  const data = await res.json();
+  const hit = (data.results || []).find((r) => r.artworkUrl100 && artistNameMatches(artist, r.artistName));
+  if (!hit) return null;
+  return {
+    imageUrl: hit.artworkUrl100.replace(/\/\d+x\d+bb\./, "/600x600bb."),
+    source: "iTunes",
+    sourceUrl: hit.collectionViewUrl || hit.artistViewUrl || "",
+  };
+}
+async function findWikipediaPhoto(artist, signal) {
+  for (const lang of ["nl", "en"]) {
+    const url = "https://" + lang + ".wikipedia.org/w/api.php?action=query&format=json" +
+      "&prop=pageimages&piprop=thumbnail&pithumbsize=600&redirects=1&origin=*&titles=" +
+      encodeURIComponent(artist);
+    const res = await fetchWithTimeout(url, 12000, signal);
+    if (!res.ok) continue;
+    const data = await res.json();
+    const pages = data && data.query && data.query.pages ? Object.values(data.query.pages) : [];
+    const page = pages.find((p) => p && p.thumbnail && p.thumbnail.source && artistNameMatches(artist, p.title));
+    if (page) {
+      return {
+        imageUrl: page.thumbnail.source.split("?")[0],
+        source: "Wikipedia",
+        sourceUrl: "https://" + lang + ".wikipedia.org/wiki/" + encodeURIComponent(String(page.title).replace(/ /g, "_")),
+      };
+    }
+  }
+  return null;
+}
+function sleepCancellable(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal && signal.aborted) { resolve(); return; }
+    const timer = setTimeout(done, ms);
+    function done() { cleanup(); resolve(); }
+    function onAbort() { clearTimeout(timer); cleanup(); resolve(); }
+    function cleanup() { if (signal) signal.removeEventListener("abort", onAbort); }
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+async function fetchArtistPhotos() {
+  if (artistFetchState) return;
+  if (coversLoading) { setCoverStatus("Wacht even tot de hoezen geladen zijn en probeer opnieuw."); return; }
+  const candidates = artistsWithoutCover();
+  if (!candidates.length) {
+    setCoverStatus(tracks.length
+      ? "Alle artiesten uit je titels (Artiest - Nummer) hebben al een hoes, of er staat geen artiest in de titels."
+      : "Je bibliotheek is nog leeg, dus er zijn geen artiesten om foto's voor op te halen.");
+    return;
+  }
+  if (navigator.onLine === false) {
+    setCoverStatus("Je bent offline. Verbind met internet en tik opnieuw op Artiestenfoto's ophalen.");
+    return;
+  }
+  const examples = candidates.slice(0, 8).map((c) => c.artist).join(", ");
+  const ok = window.confirm(
+    `${candidates.length} artiest${candidates.length === 1 ? "" : "en"} zonder hoes gevonden` +
+    (examples ? ` (${examples}${candidates.length > 8 ? ", …" : ""})` : "") + ".\n\n" +
+    "Per artiest wordt een albumhoes of foto van internet gehaald (iTunes, anders Wikipedia) " +
+    "en lokaal op dit toestel bewaard. Alleen artiestennamen gaan naar die zoekdiensten; " +
+    "je muziek wordt niet geüpload. Bestaande hoezen blijven staan.\n\n" +
+    "Dit kan enkele minuten duren; je kunt tussendoor stoppen, opgehaalde foto's blijven bewaard. Doorgaan?");
+  if (!ok) return;
+  await requestPersistence();
+  const ctrl = new AbortController();
+  artistFetchState = { ctrl, cancelled: false };
+  if (fetchArtistPhotosBtn) fetchArtistPhotosBtn.disabled = true;
+  if (cancelArtistPhotosBtn) cancelArtistPhotosBtn.hidden = false;
+  let added = 0, notFound = 0, failed = 0, done = 0, itunesBlocked = false, offline = false;
+  const total = candidates.length;
+  try {
+    for (const entry of candidates) {
+      if (artistFetchState.cancelled) break;
+      setCoverStatus(`Artiestenfoto's ophalen… ${done} van ${total} · ${entry.artist}`);
+      try {
+        // Dubbele voorkomen als er intussen al een hoes voor deze artiest is.
+        if (covers.some((c) => matchTokens(c.keyword).join(" ") === entry.norm)) { done++; continue; }
+        let found = null;
+        if (!itunesBlocked) {
+          try { found = await findItunesArtwork(entry.artist, ctrl.signal); }
+          catch (err) {
+            if (artistFetchState.cancelled) break;
+            if (err && err.rateLimited) itunesBlocked = true;
+            else if (navigator.onLine === false) { offline = true; break; }
+            // Andere iTunes-fout: probeer hieronder Wikipedia.
+          }
+        }
+        if (!found && !artistFetchState.cancelled) {
+          try { found = await findWikipediaPhoto(entry.artist, ctrl.signal); }
+          catch (err) {
+            if (artistFetchState.cancelled) break;
+            if (navigator.onLine === false) { offline = true; break; }
+          }
+        }
+        if (artistFetchState.cancelled) break;
+        if (!found) { notFound++; }
+        else {
+          const imgRes = await fetchWithTimeout(found.imageUrl, 15000, ctrl.signal);
+          if (!imgRes.ok) throw new Error("Afbeelding gaf " + imgRes.status);
+          let blob = await imgRes.blob();
+          if (!blob.size || blob.size > 8 * 1024 * 1024 || !/^image\//.test(blob.type || "image/jpeg")) {
+            throw new Error("Ongeldige afbeelding");
+          }
+          blob = await resizeImage(blob);
+          const record = {
+            id: newId(), name: entry.artist + ".jpg", size: blob.size, origSize: blob.size,
+            keyword: entry.artist, addedAt: Date.now(), blob,
+            source: found.source, sourceUrl: found.sourceUrl || "",
+          };
+          await coverDb.put(record);
+          covers.push({ ...record, url: URL.createObjectURL(blob) });
+          added++;
+        }
+      } catch (err) {
+        if (artistFetchState.cancelled) break;
+        if (navigator.onLine === false) { offline = true; break; }
+        failed++;
+      }
+      done++;
+      setCoverStatus(`Artiestenfoto's ophalen… ${done} van ${total} · ${added} gevonden`);
+      if (done % 5 === 0) { renderCovers(); renderPlaylist(); updateNowPlayingCover(); }
+      // Netjes tempo: iTunes staat ongeveer 20 zoekopdrachten per minuut toe.
+      if (done < total && !artistFetchState.cancelled) {
+        await sleepCancellable(itunesBlocked ? 400 : 3200, ctrl.signal);
+      }
+    }
+  } finally {
+    const wasCancelled = artistFetchState && artistFetchState.cancelled;
+    artistFetchState = null;
+    if (fetchArtistPhotosBtn) fetchArtistPhotosBtn.disabled = false;
+    if (cancelArtistPhotosBtn) cancelArtistPhotosBtn.hidden = true;
+    renderCovers(); renderPlaylist(); updateNowPlayingCover();
+    const parts = [];
+    if (added) parts.push(`${added} artiestenfoto${added === 1 ? "" : "'s"} opgehaald en lokaal bewaard`);
+    if (notFound) parts.push(`${notFound} niet gevonden`);
+    if (failed) parts.push(`${failed} mislukt`);
+    if (offline) parts.push("gestopt omdat je offline bent; probeer later opnieuw voor de rest");
+    else if (wasCancelled) parts.push("gestopt op jouw verzoek; opgehaalde foto's blijven bewaard");
+    setCoverStatus(parts.length ? parts.join(" · ") + "." : "Geen artiestenfoto's opgehaald.");
+  }
+}
+
 function updateNowPlayingCover() {
   if (!currentCoverEl) return;
   const track = tracks[currentIndex];
@@ -1079,6 +1304,10 @@ if (coverPackageInput) coverPackageInput.onchange = async () => {
   await importCoverPackage(file);
 };
 if (clearKeywordlessCoversBtn) clearKeywordlessCoversBtn.onclick = clearKeywordlessCovers;
+if (fetchArtistPhotosBtn) fetchArtistPhotosBtn.onclick = fetchArtistPhotos;
+if (cancelArtistPhotosBtn) cancelArtistPhotosBtn.onclick = () => {
+  if (artistFetchState) { artistFetchState.cancelled = true; artistFetchState.ctrl.abort(); }
+};
 if (clearCoversBtn) clearCoversBtn.onclick = async () => {
   if (!covers.length) { setCoverStatus("Er zijn nog geen hoezen."); return; }
   if (!window.confirm(`Alle ${covers.length} hoezen verwijderen? Je muziek blijft staan.`)) return;

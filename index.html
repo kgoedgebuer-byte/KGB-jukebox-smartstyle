@@ -47,6 +47,11 @@
         <input type="file" id="coverPackageInput" accept=".json,application/json" />
       </label>
       <p class="hint">Een hoezenpakket is één bestand waarin de trefwoorden al bij de hoezen zitten. Dat werkt ook als je telefoon geen bestandsnamen doorgeeft.</p>
+      <div class="cover-actions" style="justify-content:flex-start">
+        <button id="fetchArtistPhotosBtn" class="primary-btn" type="button">Artiestenfoto's ophalen</button>
+        <button id="cancelArtistPhotosBtn" class="ghost-btn" type="button" hidden>Stoppen</button>
+      </div>
+      <p class="hint">Haalt per artiest zonder hoes een albumhoes of artiestenfoto van internet (iTunes, anders Wikipedia) en bewaart die lokaal op dit toestel. Alleen artiestennamen gaan naar die zoekdiensten; je muziek en bibliotheek worden niet geüpload. Bestaande hoezen blijven altijd staan.</p>
       <div id="coverPending"></div>
       <p class="hint" id="coverInfo">Hoezen laden…</p>
       <p class="status" id="coverStatus" role="status" aria-live="polite"></p>
