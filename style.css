@@ -258,3 +258,6 @@ audio {
 .cover-pending-fields input { width: 100%; border-radius: 999px; border: 1px solid var(--border-soft); padding: 7px 12px; font-size: 13px; margin-top: 3px; }
 .cover-pending-remove { flex: none; border: 1px solid var(--border-soft); background: white; border-radius: 999px; width: 28px; height: 28px; font-size: 16px; line-height: 1; cursor: pointer; }
 .file-button-secondary { background: white; color: var(--text-main); border: 1px solid var(--border-soft); box-shadow: none; margin-left: 6px; }
+.cover-suggestions { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cover-suggestions-title { font-size: 12px; opacity: 0.8; }
+.cover-suggestion-btn { text-align: left; white-space: normal; word-break: break-word; }

@@ -335,36 +335,202 @@ async function dedupeLibrary() {
 }
 function normalizeText(s) {
   return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-    .replace(/\.[a-z0-9]+$/i, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+    .replace(/\.[a-z0-9]+$/i, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+// Woorden die op zichzelf te generiek zijn om een hoes aan een nummer te
+// koppelen; ze tellen alleen mee als onderdeel van een langere match.
+const COVER_STOPWORDS = new Set(["the", "and", "en", "of", "van", "de", "het", "een",
+  "best", "hits", "greatest", "super", "oldies", "gold", "collection", "collectie",
+  "verzamel", "album", "cd", "vol", "volume", "disc", "essential", "ultimate",
+  "complete", "definitive", "anthology", "klassiekers", "successen", "feat", "ft",
+  "presents", "presenteert", "top", "alle", "goed"]);
+const TOKEN_ALIASES = { en: "and", featuring: "feat", ft: "feat", mister: "mr", saint: "st" };
+function matchTokens(s) {
+  let raw = String(s || "");
+  // Haakjes-teksten die niets over de artiest zeggen weghalen,
+  // bijv. (remix), [live], (radio edit); andere haakjes blijven staan.
+  raw = raw.replace(/[\(\[][^\)\]]*(remix|live|radio edit|edit|version|versie|remaster\w*|acoustic|akoestisch|instrumental|karaoke|bonus|explicit|clean|mono|stereo|single|album version|original)[^\)\]]*[\)\]]/gi, " ");
+  // CamelCase en bestandsnaam-achtige titels uit elkaar halen.
+  raw = raw.replace(/([a-z])([A-Z])/g, "$1 $2");
+  const toks = normalizeText(raw).split(" ").filter(Boolean)
+    .map((t) => TOKEN_ALIASES[t] || t);
+  // Tracknummers vooraan negeren: "004 Barry White", "06 Big City Nights", "CD1 ...".
+  while (toks.length > 1 && (/^\d{1,3}$/.test(toks[0]) || /^(cd|disc|kant)\d*$/.test(toks[0]))) toks.shift();
+  if (toks[0] === "the") toks.shift();
+  return toks;
 }
 function trackNorm(track) {
   if (!track) return "";
-  if (track._norm === undefined) track._norm = normalizeText(track.name);
+  if (track._norm === undefined) track._norm = matchTokens(track.name).join(" ");
   return track._norm;
+}
+function trackTokens(track) {
+  if (!track) return new Set();
+  if (track._tokens === undefined) track._tokens = new Set(matchTokens(track.name));
+  return track._tokens;
 }
 function coverKw(cover) {
   if (cover._kw === undefined || cover._kwSource !== cover.keyword) {
-    cover._kw = normalizeText(cover.keyword);
+    cover._kwTokens = matchTokens(cover.keyword);
+    cover._kw = cover._kwTokens.join(" ");
     cover._kwSource = cover.keyword;
   }
   return cover._kw;
 }
-function coverForTrack(track) {
+function coverKwTokens(cover) { coverKw(cover); return cover._kwTokens || []; }
+// Kleine typefout: één letter verschil of twee letters omgewisseld.
+// Alleen voor langere woorden, anders wordt het gokken.
+function nearWord(a, b) {
+  if (a === b) return true;
+  if (a.length < 6 || b.length < 6) return false;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diff = [];
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
+    if (diff.length === 1) return true;
+    if (diff.length === 2 && diff[1] === diff[0] + 1 &&
+        a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]) return true;
+    return false;
+  }
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  let i = 0, j = 0, skipped = false;
+  while (i < short.length && j < long.length) {
+    if (short[i] === long[j]) { i++; j++; }
+    else if (!skipped) { skipped = true; j++; }
+    else return false;
+  }
+  return true;
+}
+// Score hoe goed een hoes bij een nummer past; 0 = geen koppeling.
+// Volledige naam in de titel wint van alleen de achternaam, en die wint
+// weer van een ander kenmerkend deelwoord.
+function coverMatchScore(cover, track) {
+  const kwToks = coverKwTokens(cover);
+  if (!kwToks.length || !track) return 0;
   const name = trackNorm(track);
-  if (!name || !covers.length) return null;
-  let best = null, bestLen = 0;
+  const toks = trackTokens(track);
+  if (!name) return 0;
+  const kw = kwToks.join(" ");
+  // Eén kort trefwoord (bijv. K3, Snap) alleen als heel woord;
+  // een langer eenwoordig trefwoord mag een kleine typefout hebben.
+  if (kwToks.length === 1) {
+    if (toks.has(kwToks[0])) return 90;
+    if (kwToks[0].length >= 6 && [...toks].some((tt) => nearWord(kwToks[0], tt))) return 70;
+    return 0;
+  }
+  if ((" " + name + " ").includes(" " + kw + " ")) return 100 + kw.length;
+  const content = kwToks.filter((t) => !COVER_STOPWORDS.has(t));
+  if (content.length && content.every((t) => toks.has(t))) return 80 + kw.length;
+  // Aaneengeschreven in de titel, bijv. "withintemptation".
+  const joined = content.join("");
+  if (joined.length >= 8 && [...toks].some((t) => t === joined)) return 78;
+  // Initialen: "J. J. Cale" tegen "JJ Cale", of "S. Twain" tegen "Shania Twain".
+  const surname = kwToks[kwToks.length - 1];
+  if (surname && surname.length >= 4 && toks.has(surname)) {
+    const initials = kwToks.slice(0, -1).filter((t) => t.length === 1).join("");
+    if (initials && toks.has(initials)) return 85;
+    const firstNames = kwToks.slice(0, -1).filter((t) => t.length > 1);
+    if (firstNames.length && firstNames.every((t) => toks.has(t[0]))) return 75;
+  }
+  // Deelwoord: achternaam (laatste woord) of ander kenmerkend woord.
+  // Ook met een kleine typefout in de titel, maar dat scoort lager dan exact.
+  let best = 0;
+  kwToks.forEach((t, i) => {
+    if (t.length < 4 || COVER_STOPWORDS.has(t)) return;
+    const isSurname = i === kwToks.length - 1;
+    if (toks.has(t)) {
+      best = Math.max(best, isSurname ? 60 + t.length : 45 + t.length);
+    } else if (t.length >= 6 && [...toks].some((tt) => nearWord(t, tt))) {
+      best = Math.max(best, isSurname ? 52 + t.length : 38 + t.length);
+    }
+  });
+  return best;
+}
+function coverForTrack(track) {
+  if (!track || !covers.length) return null;
+  let best = null, bestScore = 0;
   for (const c of covers) {
-    const kw = coverKw(c);
-    if (kw && kw.length > bestLen && name.includes(kw)) { best = c; bestLen = kw.length; }
+    const score = coverMatchScore(c, track);
+    if (score > bestScore) { best = c; bestScore = score; }
   }
   return best;
 }
 function linkedCount(cover) {
-  const kw = coverKw(cover);
-  if (!kw) return 0;
+  if (!coverKw(cover)) return 0;
   let n = 0;
-  for (const t of tracks) if (trackNorm(t).includes(kw)) n++;
+  for (const t of tracks) if (coverMatchScore(cover, t) > 0) n++;
   return n;
+}
+function linkedCoverCount() {
+  return covers.filter((c) => linkedCount(c) > 0).length;
+}
+// Suggesties voor een niet-gekoppelde hoes: nummertitels die er het meest
+// op lijken (woordoverlap, ook bijna-gelijke woorden). Alleen tonen;
+// Kurt tikt zelf om een suggestie over te nemen.
+function editDistance(a, b) {
+  const m = a.length, n = b.length;
+  if (Math.abs(m - n) > 2) return 99;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+function coverSuggestions(cover, max) {
+  const kwToks = coverKwTokens(cover).filter((t) => t.length >= 3);
+  if (!kwToks.length) return [];
+  const scored = [];
+  for (const t of tracks) {
+    let score = 0; const reasons = [];
+    for (const kt of kwToks) {
+      let bestFor = 0, reason = "";
+      for (const tt of trackTokens(t)) {
+        if (tt === kt) {
+          const v = COVER_STOPWORDS.has(kt) ? 1 : 4;
+          if (v > bestFor) { bestFor = v; reason = `"${kt}" staat in de titel`; }
+        } else if (kt.length >= 5 && tt.length >= 5 && editDistance(kt, tt) <= 1) {
+          if (3 > bestFor) { bestFor = 3; reason = `"${tt}" lijkt op "${kt}"`; }
+        } else if (kt.length >= 5 && tt.length >= 5 && (tt.startsWith(kt.slice(0, 5)) || kt.startsWith(tt.slice(0, 5)))) {
+          if (2 > bestFor) { bestFor = 2; reason = `"${tt}" begint als "${kt}"`; }
+        }
+      }
+      score += bestFor;
+      if (reason && bestFor >= 2) reasons.push(reason);
+    }
+    if (score > 0) scored.push({ track: t, score, reason: reasons.join(", ") });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const seen = new Set(); const out = [];
+  for (const s of scored) {
+    // Voorgesteld trefwoord: het deel van de titel (gesplitst op " - ")
+    // dat het best bij het trefwoord past, anders het eerste deel.
+    const raw = String(s.track.name || "").replace(/\.[a-z0-9]+$/i, "");
+    const parts = raw.split(/\s+-\s+/).map((p) => p.trim()).filter(Boolean);
+    let suggestion = parts[0] || raw;
+    let bestPart = -1;
+    for (const part of parts) {
+      const pt = new Set(matchTokens(part));
+      let v = 0;
+      for (const kt of kwToks) {
+        if (pt.has(kt)) v += 4;
+        else if (kt.length >= 5 && [...pt].some((tt) => editDistance(kt, tt) <= 1)) v += 3;
+      }
+      if (v > bestPart) { bestPart = v; suggestion = part; }
+    }
+    if (suggestion.length > 40) suggestion = raw;
+    const key = normalizeText(suggestion);
+    if (!suggestion || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ title: raw, keyword: suggestion, reason: s.reason || "" });
+    if (out.length >= (max || 3)) break;
+  }
+  return out;
 }
 function setCoverStatus(msg) { if (coverStatusEl) coverStatusEl.textContent = msg; }
 function hoesWoord(n) { return n === 1 ? "hoes" : "hoezen"; }
@@ -373,8 +539,9 @@ function updateCoverInfo() {
   if (coversLoading && !covers.length) { coverInfoEl.textContent = "Hoezen laden…"; return; }
   if (!covers.length) { coverInfoEl.textContent = "Nog geen hoezen. Kies foto's van je CD-hoezen om te beginnen."; return; }
   const total = covers.reduce((s, c) => s + (c.size || 0), 0);
-  const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
-  coverInfoEl.textContent = `${covers.length} ${hoesWoord(covers.length)} · ${formatSize(total)} op dit toestel` +
+  const linked = linkedCoverCount();
+  const unlinked = covers.length - linked;
+  coverInfoEl.textContent = `${covers.length} ${hoesWoord(covers.length)} · ${linked} van ${covers.length} gekoppeld · ${formatSize(total)} op dit toestel` +
     (unlinked ? ` · ${unlinked} nog niet gekoppeld aan een nummer` : " · allemaal gekoppeld");
 }
 function renderCovers() {
@@ -444,6 +611,32 @@ function renderCoverEditor() {
   closeBtn.onclick = () => { editingCoverId = null; renderCoverEditor(); };
   actions.append(saveBtn, delBtn, closeBtn);
   coverEditorEl.append(box, actions);
+  // Bij een niet-gekoppelde hoes: lijkende nummertitels als suggestie.
+  if (cover.keyword && linkedCount(cover) === 0) {
+    const suggestions = coverSuggestions(cover, 3);
+    if (suggestions.length) {
+      const sugBox = document.createElement("div");
+      sugBox.className = "cover-suggestions";
+      const sugTitle = document.createElement("div");
+      sugTitle.className = "cover-suggestions-title";
+      sugTitle.textContent = "Bedoel je een van deze nummers? Tik om dat trefwoord te gebruiken:";
+      sugBox.appendChild(sugTitle);
+      suggestions.forEach((s) => {
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "ghost-btn cover-suggestion-btn";
+        btn.textContent = `${s.title}  →  "${s.keyword}"` + (s.reason ? ` (${s.reason})` : "");
+        btn.onclick = async () => {
+          cover.keyword = s.keyword;
+          try { await coverDb.put({ id: cover.id, name: cover.name, size: cover.size, origSize: cover.origSize, keyword: cover.keyword, addedAt: cover.addedAt, blob: cover.blob }); } catch {}
+          editingCoverId = null;
+          renderCovers(); renderPlaylist(); updateNowPlayingCover();
+          setCoverStatus(`Hoes gekoppeld aan ${linkedCount(cover)} nummer(s) met "${cover.keyword}".`);
+        };
+        sugBox.appendChild(btn);
+      });
+      coverEditorEl.appendChild(sugBox);
+    }
+  }
   input.focus();
 }
 let coversLoading = false;
