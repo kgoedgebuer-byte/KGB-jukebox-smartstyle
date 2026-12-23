@@ -38,6 +38,11 @@ let editingCoverId = null;
 let currentIndex = -1;
 let currentObjectUrl = null;
 let persistRequested = false;
+let decadeFilter = "all";
+let playQueue = [];
+let playHistory = [];
+let partyMode = false;
+let quizState = { active: false, score: 0, total: 0, timer: null, answer: "", answered: true };
 const THEMES = [
   { bg: "#e3f2ff", accent: "#3c7dff" }, { bg: "#ffe3f4", accent: "#ff4fa3" },
   { bg: "#f3e3ff", accent: "#a34dff" }, { bg: "#ffe9d9", accent: "#ff7a3c" },
@@ -1171,13 +1176,16 @@ function updateNowPlayingCover() {
   if (!currentCoverEl) return;
   const track = tracks[currentIndex];
   const cover = track ? coverForTrack(track) : null;
+  const placeholder = document.getElementById("currentCoverPlaceholder");
   if (cover) {
     currentCoverEl.src = cover.url;
     currentCoverEl.alt = cover.keyword || "";
     currentCoverEl.hidden = false;
+    if (placeholder) placeholder.hidden = true;
   } else {
     currentCoverEl.hidden = true;
     currentCoverEl.removeAttribute("src");
+    if (placeholder) placeholder.hidden = false;
   }
 }
 function renderPlaylist() {
@@ -1189,7 +1197,18 @@ function renderPlaylist() {
     playlistEl.appendChild(li);
     return;
   }
-  tracks.forEach((t, i) => {
+  const visible = tracks.map((t, i) => ({ t, i })).filter(({ t }) =>
+    typeof decadeFilter === "undefined" || decadeFilter === "all" ||
+    (decadeFilter === "unknown" ? trackDecade(t) === null : trackDecade(t) === decadeFilter));
+  if (!visible.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.textContent = "Geen nummers in dit decennium gevonden. Jaartallen staan niet in alle titels.";
+    playlistEl.appendChild(li);
+    if (typeof updateDecadeInfo === "function") updateDecadeInfo();
+    return;
+  }
+  visible.forEach(({ t, i }) => {
     const li = document.createElement("li");
     li.dataset.index = i;
     li.className = i === currentIndex ? "active" : "";
@@ -1209,6 +1228,13 @@ function renderPlaylist() {
     badge.className = "badge";
     badge.textContent = t.type === "local" ? "eigen" : t.type === "free" ? "free" : "url";
     li.append(name, badge);
+    const req = document.createElement("button");
+    req.type = "button";
+    req.className = "request-btn";
+    req.textContent = "+ Verzoek";
+    req.setAttribute("aria-label", "Zet in wachtrij: " + t.name);
+    req.onclick = (e) => { e.stopPropagation(); addToQueue(t); };
+    li.appendChild(req);
     if (t.type === "local") {
       const del = document.createElement("button");
       del.type = "button";
@@ -1221,6 +1247,7 @@ function renderPlaylist() {
     li.onclick = () => playTrack(i);
     playlistEl.appendChild(li);
   });
+  if (typeof updateDecadeInfo === "function") updateDecadeInfo();
 }
 function stopPlayback() {
   player.pause();
@@ -1231,7 +1258,11 @@ function stopPlayback() {
 }
 async function playTrack(index) {
   if (index < 0 || index >= tracks.length) return;
+  if (currentIndex >= 0 && currentIndex !== index && tracks[currentIndex] &&
+      typeof pushHistory === "function") pushHistory(tracks[currentIndex].name);
   currentIndex = index;
+  const partyTitle = document.getElementById("partyTitle");
+  if (partyTitle) partyTitle.textContent = tracks[index].name;
   const track = tracks[index];
   if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
   currentTitleEl.textContent = track.name;
@@ -1318,14 +1349,18 @@ if (clearCoversBtn) clearCoversBtn.onclick = async () => {
   setCoverStatus("Alle hoezen verwijderd. Je muziek is blijven staan.");
 };
 prevBtn.onclick = () => { if (tracks.length) playTrack(currentIndex <= 0 ? tracks.length - 1 : currentIndex - 1); };
-nextBtn.onclick = () => { if (tracks.length) playTrack((currentIndex + 1) % tracks.length); };
+nextBtn.onclick = () => { if (typeof nextTrack === "function") nextTrack(); else if (tracks.length) playTrack((currentIndex + 1) % tracks.length); };
 shuffleBtn.onclick = () => { if (tracks.length) playTrack(Math.floor(Math.random() * tracks.length)); };
 playPauseBtn.onclick = () => {
   if (!player.src && tracks.length) { playTrack(0); return; }
   if (player.paused) player.play().catch(() => {}); else player.pause();
 };
 volumeSlider.oninput = (e) => { player.volume = parseFloat(e.target.value); };
-player.addEventListener("ended", () => { if (tracks.length) playTrack((currentIndex + 1) % tracks.length); });
+player.addEventListener("ended", () => {
+  if (typeof quizState !== "undefined" && quizState.active) return;
+  if (typeof nextTrack === "function") nextTrack();
+  else if (tracks.length) playTrack((currentIndex + 1) % tracks.length);
+});
 spotifyBtn.onclick = () => {
   window.location.href = "spotify://";
   setTimeout(() => { window.location.href = "https://open.spotify.com"; }, 1200);
@@ -1337,3 +1372,361 @@ player.volume = 0.8;
 loadLibrary();
 loadCovers();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("service-worker.js").catch(() => {});
+
+// --- Jukebox-look: lichtjesboog -------------------------------------------
+(function initLights() {
+  const wrap = document.getElementById("archLights");
+  if (wrap) {
+    for (let i = 0; i < 15; i++) {
+      const bulb = document.createElement("span");
+      bulb.style.setProperty("--i", i);
+      bulb.style.setProperty("--hue", String((i * 47) % 360));
+      // Boogvorm: middelste lampjes hoger.
+      bulb.style.transform = "translateY(" + Math.round(Math.abs(i - 7) * 3.2) + "px)";
+      wrap.appendChild(bulb);
+    }
+  }
+  let lightsOn = true;
+  try { lightsOn = localStorage.getItem("kgb_jukebox_lights") !== "off"; } catch {}
+  const btn = document.getElementById("lightsToggleBtn");
+  function apply() {
+    document.body.classList.toggle("lights-on", lightsOn);
+    if (btn) btn.textContent = lightsOn ? "Lichtjes uit" : "Lichtjes aan";
+  }
+  if (btn) btn.onclick = () => {
+    lightsOn = !lightsOn;
+    try { localStorage.setItem("kgb_jukebox_lights", lightsOn ? "on" : "off"); } catch {}
+    apply();
+  };
+  apply();
+  player.addEventListener("play", () => document.body.classList.add("playing"));
+  player.addEventListener("pause", () => document.body.classList.remove("playing"));
+  player.addEventListener("ended", () => document.body.classList.remove("playing"));
+})();
+
+// --- Verzoekjes / wachtrij + geschiedenis ----------------------------------
+function addToQueue(track) {
+  playQueue.push(track);
+  renderQueue();
+  setStatus(`"${track.name}" staat in de wachtrij (plek ${playQueue.length}).`);
+}
+function renderQueue() {
+  const el = document.getElementById("queueList");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!playQueue.length) {
+    el.innerHTML = '<p class="hint">Wachtrij is leeg.</p>';
+    return;
+  }
+  playQueue.forEach((t, qi) => {
+    const row = document.createElement("div");
+    row.className = "queue-item";
+    const name = document.createElement("span");
+    name.className = "track-name";
+    name.textContent = (qi + 1) + ". " + t.name;
+    row.appendChild(name);
+    const mk = (label, title, fn) => {
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "queue-btn"; b.textContent = label; b.title = title;
+      b.setAttribute("aria-label", title + ": " + t.name);
+      b.onclick = fn;
+      return b;
+    };
+    row.append(
+      mk("↑", "Naar voren", () => { if (qi > 0) { [playQueue[qi - 1], playQueue[qi]] = [playQueue[qi], playQueue[qi - 1]]; renderQueue(); } }),
+      mk("↓", "Naar achteren", () => { if (qi < playQueue.length - 1) { [playQueue[qi + 1], playQueue[qi]] = [playQueue[qi], playQueue[qi + 1]]; renderQueue(); } }),
+      mk("✕", "Uit wachtrij", () => { playQueue.splice(qi, 1); renderQueue(); })
+    );
+    el.appendChild(row);
+  });
+}
+function pushHistory(name) {
+  if (!name || playHistory[0] === name) return;
+  playHistory.unshift(name);
+  playHistory = playHistory.slice(0, 10);
+  renderHistory();
+}
+function renderHistory() {
+  const el = document.getElementById("historyList");
+  if (!el) return;
+  el.innerHTML = "";
+  if (!playHistory.length) { el.innerHTML = '<p class="hint">Nog niets gespeeld.</p>'; return; }
+  playHistory.forEach((name) => {
+    const row = document.createElement("div");
+    row.className = "history-item";
+    const span = document.createElement("span");
+    span.className = "track-name";
+    span.textContent = name;
+    row.appendChild(span);
+    el.appendChild(row);
+  });
+}
+function nextTrack() {
+  if (!tracks.length) return;
+  while (playQueue.length) {
+    const next = playQueue.shift();
+    renderQueue();
+    const idx = tracks.indexOf(next);
+    if (idx >= 0) { playTrack(idx); return; }
+  }
+  if (partyMode) {
+    let idx = Math.floor(Math.random() * tracks.length);
+    if (tracks.length > 1 && idx === currentIndex) idx = (idx + 1) % tracks.length;
+    playTrack(idx);
+    return;
+  }
+  playTrack((currentIndex + 1) % tracks.length);
+}
+(function initQueue() {
+  const clear = document.getElementById("clearQueueBtn");
+  if (clear) clear.onclick = () => { playQueue = []; renderQueue(); };
+  renderQueue(); renderHistory();
+})();
+
+// --- Decennia ---------------------------------------------------------------
+function decadeFromText(text) {
+  const s = String(text || "");
+  const year = s.match(/\b(19[5-9]\d)\b/);
+  if (year) return Math.floor(parseInt(year[1], 10) / 10) * 10;
+  const short = s.match(/(?:^|[\s(\['’"])([5-9]0)['’]s\b/i) || s.match(/\b([5-9]0)s\b/i);
+  if (short) return 1900 + parseInt(short[1], 10);
+  return null;
+}
+function trackDecade(track) {
+  if (track._decade !== undefined) return track._decade;
+  let d = decadeFromText(track.name);
+  if (d === null) {
+    const cover = coverForTrack(track);
+    if (cover) d = decadeFromText(cover.keyword) ?? decadeFromText(cover.name);
+  }
+  track._decade = d;
+  return d;
+}
+function updateDecadeInfo() {
+  const el = document.getElementById("decadeInfo");
+  if (!el) return;
+  if (!tracks.length) { el.textContent = ""; return; }
+  let known = 0;
+  for (const t of tracks) if (trackDecade(t) !== null) known++;
+  const unknown = tracks.length - known;
+  el.textContent = known
+    ? `Jaartal gevonden bij ${known} van ${tracks.length} nummers (uit titel of hoes). Bij ${unknown} nummers is het jaartal onbekend; die staan onder "Onbekend".`
+    : "Er staan geen jaartallen in je titels of hoezen, dus filteren op decennium kan nog niet. Alle nummers staan onder \"Onbekend\".";
+}
+(function initDecades() {
+  const row = document.getElementById("decadeRow");
+  if (!row) return;
+  const options = [["all", "Alles"], [1950, "50"], [1960, "60"], [1970, "70"], [1980, "80"], [1990, "90"], ["unknown", "Onbekend"]];
+  options.forEach(([value, label]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "decade-btn" + (value === decadeFilter ? " selected" : "");
+    b.textContent = label;
+    b.onclick = () => {
+      decadeFilter = value;
+      row.querySelectorAll(".decade-btn").forEach((x) => x.classList.remove("selected"));
+      b.classList.add("selected");
+      renderPlaylist();
+    };
+    row.appendChild(b);
+  });
+})();
+
+// --- Quiz -------------------------------------------------------------------
+function quizLabel(track) {
+  const artist = artistFromTrackName(track.name);
+  return artist || String(track.name || "").replace(/\.[a-z0-9]+$/i, "");
+}
+function setQuizStatus(msg) {
+  const el = document.getElementById("quizStatus");
+  if (el) el.textContent = msg;
+}
+async function quizQuestion() {
+  const choicesEl = document.getElementById("quizChoices");
+  const nextBtn = document.getElementById("quizNextBtn");
+  if (nextBtn) nextBtn.hidden = true;
+  if (choicesEl) choicesEl.innerHTML = "";
+  const pool = tracks.filter((t) => quizLabel(t));
+  const labels = [...new Set(pool.map(quizLabel))];
+  if (pool.length < 4 || labels.length < 4) {
+    setQuizStatus("Voor de quiz zijn minstens 4 nummers van verschillende artiesten nodig.");
+    return;
+  }
+  const track = pool[Math.floor(Math.random() * pool.length)];
+  const answer = quizLabel(track);
+  const distractors = labels.filter((l) => l !== answer)
+    .sort(() => Math.random() - 0.5).slice(0, 3);
+  const options = [...distractors, answer].sort(() => Math.random() - 0.5);
+  quizState.answer = answer;
+  quizState.answered = false;
+  quizState.total++;
+  setQuizStatus(`Vraag ${quizState.total} · Score ${quizState.score} · Luister naar het fragment…`);
+  options.forEach((opt) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "quiz-choice";
+    b.textContent = opt;
+    b.onclick = () => {
+      if (quizState.answered) return;
+      quizState.answered = true;
+      if (quizState.timer) { clearTimeout(quizState.timer); quizState.timer = null; }
+      player.pause();
+      const right = opt === answer;
+      if (right) quizState.score++;
+      choicesEl.querySelectorAll(".quiz-choice").forEach((x) => {
+        x.disabled = true;
+        if (x.textContent === answer) x.classList.add("correct");
+        else if (x === b) x.classList.add("wrong");
+      });
+      setQuizStatus((right ? "Goed! " : `Helaas, het was ${answer}. `) +
+        `Het nummer was "${track.name}". Score: ${quizState.score} van ${quizState.total}.`);
+      if (nextBtn) nextBtn.hidden = false;
+    };
+    choicesEl.appendChild(b);
+  });
+  // Fragment: 10 seconden vanaf een willekeurig punt (niet helemaal aan het begin).
+  await playTrack(tracks.indexOf(track));
+  const seek = () => {
+    if (!quizState.active || quizState.answered) return;
+    const dur = player.duration;
+    if (isFinite(dur) && dur > 25) {
+      player.currentTime = 10 + Math.random() * Math.max(1, dur - 30);
+    }
+  };
+  if (isFinite(player.duration) && player.duration > 0) seek();
+  else player.addEventListener("loadedmetadata", seek, { once: true });
+  if (quizState.timer) clearTimeout(quizState.timer);
+  quizState.timer = setTimeout(() => {
+    if (quizState.active && !quizState.answered) {
+      player.pause();
+      setQuizStatus(`Vraag ${quizState.total} · Score ${quizState.score} · Fragment afgelopen, kies je antwoord.`);
+    }
+  }, 10000);
+}
+(function initQuiz() {
+  const start = document.getElementById("quizStartBtn");
+  const stop = document.getElementById("quizStopBtn");
+  const next = document.getElementById("quizNextBtn");
+  if (start) start.onclick = () => {
+    quizState = { active: true, score: 0, total: 0, timer: null, answer: "", answered: true };
+    start.hidden = true;
+    if (stop) stop.hidden = false;
+    quizQuestion();
+  };
+  if (next) next.onclick = () => { if (quizState.active) quizQuestion(); };
+  if (stop) stop.onclick = () => {
+    const score = quizState.score, total = quizState.total;
+    quizState.active = false;
+    if (quizState.timer) { clearTimeout(quizState.timer); quizState.timer = null; }
+    player.pause();
+    const choicesEl = document.getElementById("quizChoices");
+    if (choicesEl) choicesEl.innerHTML = "";
+    if (next) next.hidden = true;
+    start.hidden = false;
+    stop.hidden = true;
+    setQuizStatus(total ? `Quiz gestopt. Eindscore: ${score} van ${total}.` : "Quiz gestopt.");
+  };
+})();
+
+// --- Feestmodus -------------------------------------------------------------
+let wakeLock = null;
+async function requestWakeLock() {
+  try {
+    if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+  } catch { wakeLock = null; }
+}
+function releaseWakeLock() {
+  if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+}
+document.addEventListener("visibilitychange", () => {
+  if (partyMode && document.visibilityState === "visible") requestWakeLock();
+});
+(function initParty() {
+  const btn = document.getElementById("partyBtn");
+  const panel = document.getElementById("partyPanel");
+  const stop = document.getElementById("partyStopBtn");
+  const playPause = document.getElementById("partyPlayPauseBtn");
+  const next = document.getElementById("partyNextBtn");
+  if (btn) btn.onclick = async () => {
+    if (!tracks.length) { setStatus("Je bibliotheek is nog leeg."); return; }
+    partyMode = true;
+    document.body.classList.add("party");
+    btn.hidden = true;
+    if (panel) panel.hidden = false;
+    await requestWakeLock();
+    nextTrack();
+    if (panel) panel.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  if (stop) stop.onclick = () => {
+    partyMode = false;
+    document.body.classList.remove("party");
+    releaseWakeLock();
+    if (panel) panel.hidden = true;
+    if (btn) btn.hidden = false;
+  };
+  if (playPause) playPause.onclick = () => {
+    if (!player.src && tracks.length) { nextTrack(); return; }
+    if (player.paused) player.play().catch(() => {}); else player.pause();
+  };
+  if (next) next.onclick = () => nextTrack();
+})();
+
+// --- Opruimen: eigen albumhoezen weg waar een artiestenfoto voor is --------
+async function coverBlobHash(cover) {
+  try {
+    if (cover.blob && crypto && crypto.subtle) {
+      const buf = await cover.blob.arrayBuffer();
+      const digest = await crypto.subtle.digest("SHA-256", buf);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+  } catch {}
+  return "size:" + (cover.size || 0);
+}
+async function cleanupCovers() {
+  if (!covers.length) { setCoverStatus("Er zijn nog geen hoezen."); return; }
+  if (artistFetchState) {
+    setCoverStatus("Wacht tot het ophalen van artiestenfoto's klaar is en ruim daarna pas op.");
+    return;
+  }
+  const fetched = covers.filter((c) => c.source === "iTunes" || c.source === "Wikipedia");
+  const fetchedKw = new Set(fetched.map((c) => matchTokens(c.keyword).join(" ")).filter(Boolean));
+  const ownReplaced = covers.filter((c) => !c.source &&
+    fetchedKw.has(matchTokens(c.keyword).join(" ")));
+  // Dubbele hoezen: zelfde genormaliseerd trefwoord + zelfde beeld.
+  const seen = new Map();
+  const duplicates = [];
+  for (const c of covers) {
+    if (ownReplaced.includes(c)) continue;
+    const key = matchTokens(c.keyword).join(" ") + "|" + await coverBlobHash(c);
+    if (seen.has(key)) duplicates.push(c);
+    else seen.set(key, c);
+  }
+  const targets = [...ownReplaced, ...duplicates];
+  if (!targets.length) {
+    setCoverStatus(fetched.length
+      ? "Niets op te ruimen: geen eigen albumhoezen met een artiestenfoto erbij en geen dubbele hoezen."
+      : "Er zijn nog geen opgehaalde artiestenfoto's. Haal die eerst op en ruim daarna pas op.");
+    return;
+  }
+  const ok = window.confirm(
+    `${targets.length} ${hoesWoord(targets.length)} verwijderen?\n\n` +
+    `• ${ownReplaced.length} eigen albumhoezen waarvoor een artiestenfoto bestaat\n` +
+    `• ${duplicates.length} dubbele hoezen (zelfde trefwoord en beeld)\n\n` +
+    "Artiestenfoto's en je muziek blijven staan.");
+  if (!ok) return;
+  let removed = 0, failed = 0;
+  const removedIds = new Set();
+  for (const c of targets) {
+    try { await coverDb.remove(c.id); URL.revokeObjectURL(c.url); removed++; removedIds.add(c.id); }
+    catch { failed++; }
+  }
+  covers = covers.filter((c) => !removedIds.has(c.id));
+  if (editingCoverId && removedIds.has(editingCoverId)) editingCoverId = null;
+  renderCovers(); renderPlaylist(); updateNowPlayingCover();
+  setCoverStatus(`${removed} ${hoesWoord(removed)} opgeruimd.` +
+    (failed ? ` ${failed} verwijderen lukte niet; probeer het opnieuw.` : " Artiestenfoto's en je muziek zijn blijven staan."));
+}
+(function initCleanup() {
+  const btn = document.getElementById("cleanupCoversBtn");
+  if (btn) btn.onclick = cleanupCovers;
+})();

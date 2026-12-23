@@ -261,3 +261,32 @@ audio {
 .cover-suggestions { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
 .cover-suggestions-title { font-size: 12px; opacity: 0.8; }
 .cover-suggestion-btn { text-align: left; white-space: normal; word-break: break-word; }
+
+/* --- Jukebox-look, verzoekjes, quiz, decennia, feestmodus --- */
+.jukebox-arch { height: 54px; border: 6px solid #7c4dff; border-bottom: none; border-radius: 120px 120px 0 0; margin: 0 6px -6px; position: relative; background: linear-gradient(180deg, rgba(255,213,79,.25), transparent); }
+.arch-lights { position: absolute; inset: 4px 10px auto; display: flex; justify-content: space-between; }
+.arch-lights span { width: 13px; height: 13px; border-radius: 50%; background: hsl(var(--hue,45) 90% 60%); box-shadow: 0 0 8px hsl(var(--hue,45) 90% 60%); opacity: .55; }
+body.playing.lights-on .arch-lights span { animation: bulbGlow 2.4s ease-in-out infinite alternate; animation-delay: calc(var(--i) * .18s); }
+@keyframes bulbGlow { from { opacity:.45; filter:hue-rotate(0deg); transform:scale(.9);} to { opacity:1; filter:hue-rotate(140deg); transform:scale(1.15);} }
+@media (prefers-reduced-motion: reduce) { body.playing.lights-on .arch-lights span { animation: none; opacity: .85; } }
+.current-cover { max-height: 380px; }
+.current-cover-placeholder { height: 180px; display:flex; align-items:center; justify-content:center; font-size:72px; color:var(--accent-color); background: radial-gradient(circle, #fff 0 34%, #263238 35% 62%, #111 63%); border-radius:14px; margin-bottom:8px; }
+.subhead { font-size:14px; margin:14px 0 6px; }
+.queue-item, .history-item { display:flex; align-items:center; gap:6px; padding:7px 8px; margin-bottom:5px; border-radius:12px; background:#f4f7ff; font-size:13px; }
+.queue-item .track-name, .history-item .track-name { flex:1; }
+.queue-btn { border:1px solid var(--border-soft); background:white; border-radius:999px; min-width:34px; height:32px; cursor:pointer; font-size:14px; }
+.request-btn { margin-left:6px; border:1px solid var(--border-soft); background:white; border-radius:999px; padding:4px 9px; font-size:11px; cursor:pointer; flex:none; }
+.quiz-choices { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+.quiz-choice { padding:14px 10px; border-radius:14px; border:2px solid var(--border-soft); background:#f4f7ff; font-size:14px; cursor:pointer; min-height:56px; }
+.quiz-choice.correct { border-color:#2e7d32; background:#e8f5e9; font-weight:700; }
+.quiz-choice.wrong { border-color:#c62828; background:#ffebee; }
+.quiz-choice:disabled { opacity:.85; cursor:default; }
+.decade-row { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+.decade-btn { border:1px solid var(--border-soft); background:white; border-radius:999px; padding:8px 13px; font-size:13px; cursor:pointer; }
+.decade-btn.selected { background:var(--accent-color); color:white; font-weight:700; }
+.party-start { width:100%; padding:14px; font-size:16px; }
+.party-panel { text-align:center; margin-top:10px; }
+.party-title { font-size:18px; font-weight:700; margin:8px 0 14px; overflow-wrap:anywhere; }
+.party-controls { display:flex; gap:12px; margin-bottom:12px; }
+.party-controls button { flex:1; font-size:44px; padding:22px 0; border:none; border-radius:20px; background:var(--accent-soft); cursor:pointer; }
+body.party .app { max-width:520px; }

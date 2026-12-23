@@ -11,6 +11,7 @@
 </head>
 <body>
   <div class="app">
+    <div class="jukebox-arch" aria-hidden="true"><div class="arch-lights" id="archLights"></div></div>
     <header class="header">
       <div>
         <h1>KGB Jukebox</h1>
@@ -59,6 +60,7 @@
       <div id="coverGallery" class="cover-gallery"></div>
       <div id="coverEditor"></div>
       <div class="playlist-actions">
+        <button id="cleanupCoversBtn" class="ghost-btn" type="button">Albumhoezen verwijderen waar een artiestenfoto voor is</button>
         <button id="clearKeywordlessCoversBtn" class="ghost-btn" type="button">Hoezen zonder trefwoord wissen</button>
         <button id="clearCoversBtn" class="ghost-btn" type="button">Alle hoezen wissen</button>
       </div>
@@ -77,6 +79,7 @@
     <section class="card now-playing">
       <h2>Nu speelt</h2>
       <img id="currentCover" class="current-cover" alt="" hidden />
+      <div id="currentCoverPlaceholder" class="current-cover-placeholder" aria-hidden="true">♪</div>
       <div id="currentTitle" class="current-title">Nog niets gekozen</div>
       <audio id="player" controls preload="none"></audio>
       <div class="controls-row">
@@ -84,6 +87,9 @@
         <button id="playPauseBtn" type="button" title="Play/Pause" aria-label="Afspelen of pauzeren">&#9199;</button>
         <button id="nextBtn" type="button" title="Volgende" aria-label="Volgende">&#9197;</button>
         <button id="shuffleBtn" type="button" title="Shuffle" aria-label="Willekeurig nummer">&#128256;</button>
+      </div>
+      <div class="playlist-actions" style="text-align:left">
+        <button id="lightsToggleBtn" class="ghost-btn" type="button">Lichtjes uit</button>
       </div>
       <div class="slider-row">
         <label>Volume
@@ -93,7 +99,48 @@
     </section>
 
     <section class="card">
+      <h2>Verzoekjes</h2>
+      <p class="hint">Tik op + Verzoek bij een nummer in de playlist. Verzoekjes spelen automatisch na het huidige nummer, in deze volgorde.</p>
+      <div id="queueList"></div>
+      <div class="playlist-actions">
+        <button id="clearQueueBtn" class="ghost-btn" type="button">Wachtrij leegmaken</button>
+      </div>
+      <h3 class="subhead">Hiernet gespeeld</h3>
+      <div id="historyList"><p class="hint">Nog niets gespeeld.</p></div>
+    </section>
+
+    <section class="card">
+      <h2>Quiz</h2>
+      <p class="hint">Je hoort 10 seconden van een willekeurig nummer uit je eigen bibliotheek. Raad de artiest of het nummer.</p>
+      <div class="cover-actions" style="justify-content:flex-start">
+        <button id="quizStartBtn" class="primary-btn" type="button">Quiz starten</button>
+        <button id="quizStopBtn" class="ghost-btn" type="button" hidden>Quiz stoppen</button>
+      </div>
+      <p class="status" id="quizStatus" role="status" aria-live="polite"></p>
+      <div id="quizChoices" class="quiz-choices"></div>
+      <div class="cover-actions" style="justify-content:flex-start">
+        <button id="quizNextBtn" class="primary-btn" type="button" hidden>Volgende vraag</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Feestmodus</h2>
+      <p class="hint">Alles door elkaar met grote knoppen. Het scherm blijft wakker als je telefoon dat toestaat.</p>
+      <button id="partyBtn" class="primary-btn party-start" type="button">🎉 Feestmodus starten</button>
+      <div id="partyPanel" class="party-panel" hidden>
+        <div id="partyTitle" class="party-title">Nog niets gekozen</div>
+        <div class="party-controls">
+          <button id="partyPlayPauseBtn" type="button" aria-label="Afspelen of pauzeren">⏯</button>
+          <button id="partyNextBtn" type="button" aria-label="Volgende nummer">⏭</button>
+        </div>
+        <button id="partyStopBtn" class="ghost-btn" type="button">Feestmodus stoppen</button>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Playlist</h2>
+      <div class="decade-row" id="decadeRow" role="group" aria-label="Filter op decennium"></div>
+      <p class="hint" id="decadeInfo"></p>
       <ul id="playlist" class="playlist"></ul>
       <div class="playlist-actions">
         <button id="clearBtn" class="ghost-btn" type="button">Wis online playlist</button>
