@@ -248,3 +248,12 @@ audio {
 .cover-pending-item label, .cover-editor-box label { flex: 1; font-size: 12px; }
 .cover-pending-item input, .cover-editor-box input { width: 100%; border-radius: 999px; border: 1px solid var(--border-soft); padding: 8px 12px; font-size: 13px; margin-top: 4px; }
 .cover-actions { margin-top: 8px; text-align: right; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.cover-pending-head { margin-top: 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.cover-pending-head span { font-size: 12px; opacity: 0.7; }
+.cover-pending-list { max-height: 420px; overflow-y: auto; margin-top: 4px; }
+.cover-pending-item { padding: 6px 8px; margin-top: 6px; }
+.cover-pending-item img { width: 44px; height: 44px; }
+.cover-pending-fields { flex: 1; min-width: 0; }
+.cover-pending-name { font-size: 11px; opacity: 0.65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cover-pending-fields input { width: 100%; border-radius: 999px; border: 1px solid var(--border-soft); padding: 7px 12px; font-size: 13px; margin-top: 3px; }
+.cover-pending-remove { flex: none; border: 1px solid var(--border-soft); background: white; border-radius: 999px; width: 28px; height: 28px; font-size: 16px; line-height: 1; cursor: pointer; }

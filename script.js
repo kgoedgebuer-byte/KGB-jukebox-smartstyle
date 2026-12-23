@@ -268,7 +268,7 @@ async function addFilesToLibrary(files) {
   let added = 0, skipped = 0, failed = 0, quota = false;
   for (const file of files) {
     const key = file.name + "|" + file.size;
-    if (existing.has(key)) { skipped++; continue; }
+    if (existing.has(key)) { skipped++; done++; URL.revokeObjectURL(p.previewUrl); setCoverStatus(`Hoezen bewaren\u2026 ${done} van ${total}`); continue; }
     const record = { id: newId(), name: file.name, size: file.size, type: file.type || "audio/*", addedAt: Date.now(), blob: file };
     try {
       await library.put(record);
@@ -377,7 +377,7 @@ function updateCoverInfo() {
 function renderCovers() {
   if (coverGalleryEl) {
     coverGalleryEl.innerHTML = "";
-    covers.forEach((c) => {
+    [...covers].sort((a, b) => (linkedCount(a) === 0 ? 0 : 1) - (linkedCount(b) === 0 ? 0 : 1)).forEach((c) => {
       const count = linkedCount(c);
       const item = document.createElement("div");
       item.className = "cover-item" + (count === 0 ? " unlinked" : "");
@@ -475,33 +475,82 @@ async function loadCovers() {
   }
 }
 function keywordFromFilename(name) {
-  const base = String(name || "").replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").trim();
-  if (!base || /^(img|dsc|pxl|photo|foto|image|afbeelding|scan|screenshot)[\s\d]*$/i.test(base)) return "";
-  if (/^[\d\s]+$/.test(base)) return "";
+  const base = String(name || "").replace(/\.[a-z0-9]+$/i, "").replace(/[_]+/g, " ").trim();
+  if (!base || /^(img|dsc|pxl|photo|foto|image|afbeelding|scan|screenshot)[\s\d_-]*$/i.test(base)) return "";
+  if (/^[\d\s_-]+$/.test(base)) return "";
   if (/[0-9a-f]{8,}[\s-][0-9a-f]{4,}/i.test(base)) return "";
   return base;
+}
+// Kort trefwoord voorstellen: alleen de artiest. "Abba gold" -> "Abba",
+// "Corry Konings - Mooi was die tijd" -> "Corry Konings".
+function suggestKeyword(name) {
+  let base = keywordFromFilename(name);
+  if (!base) return "";
+  // Deel vóór " - " (artiest - album) of vóór haakjes.
+  base = base.split(/\s[-\u2013\u2014]\s/)[0].split(/[\(\[]/)[0].trim();
+  // Knip af vóór verzamelwoorden.
+  const stop = /\s+(gold|greatest hits|best of|the best|collection|collectie|verzamel\w*|hits|album|cd\s?\d*|vol\.?\s?\d*|volume\s?\d*|disc\s?\d*|kant\s?\d*|voorkant|achterkant|front|back|cover|hoes|essential|ultimate|complete|definitive|anthology|klassiekers|successen)\b.*$/i;
+  const cut = base.replace(stop, "").trim();
+  // Niet inkorten als er alleen een nummer/titel overblijft ("20 Daverende Successen").
+  if (cut && !/^\d/.test(cut)) base = cut;
+  // Losse jaartallen/nummers aan het einde weg.
+  base = base.replace(/[\s-]+(19|20)\d{2}$/, "").replace(/[\s-]+\d+$/, "").replace(/[\s\-\u2013\u2014]+$/, "").trim();
+  return base || keywordFromFilename(name);
 }
 function renderPendingCovers() {
   if (!coverPendingEl) return;
   coverPendingEl.innerHTML = "";
   if (!pendingCovers.length) return;
+  const head = document.createElement("div");
+  head.className = "cover-pending-head";
+  const title = document.createElement("strong");
+  title.textContent = `${pendingCovers.length} hoes${pendingCovers.length === 1 ? "" : "en"} klaar om te bewaren`;
+  const hint = document.createElement("span");
+  hint.textContent = "Trefwoord is al ingekort tot de artiest. Pas alleen aan wat niet klopt.";
+  head.append(title, hint);
+  coverPendingEl.appendChild(head);
+  const list = document.createElement("div");
+  list.className = "cover-pending-list";
   pendingCovers.forEach((p, i) => {
     const row = document.createElement("div");
     row.className = "cover-pending-item";
     const img = document.createElement("img");
-    img.src = p.previewUrl; img.alt = p.file.name;
-    const label = document.createElement("label");
-    label.textContent = "Trefwoord voor deze hoes";
+    img.src = p.previewUrl; img.alt = p.file.name; img.loading = "lazy";
+    const fields = document.createElement("div");
+    fields.className = "cover-pending-fields";
+    const fname = document.createElement("div");
+    fname.className = "cover-pending-name";
+    fname.textContent = p.file.name;
     const input = document.createElement("input");
     input.type = "text"; input.value = p.keyword;
-    input.placeholder = "Bijv. Corry Konings";
+    input.placeholder = "Artiest (trefwoord)";
+    input.setAttribute("aria-label", "Trefwoord voor " + p.file.name);
     input.oninput = () => { pendingCovers[i].keyword = input.value; };
-    label.appendChild(input);
-    row.append(img, label);
-    coverPendingEl.appendChild(row);
+    fields.append(fname, input);
+    const removeBtn = document.createElement("button");
+    removeBtn.type = "button"; removeBtn.className = "cover-pending-remove";
+    removeBtn.textContent = "\u00d7";
+    removeBtn.title = "Deze hoes niet toevoegen";
+    removeBtn.setAttribute("aria-label", "Deze hoes niet toevoegen: " + p.file.name);
+    removeBtn.onclick = () => {
+      URL.revokeObjectURL(p.previewUrl);
+      pendingCovers.splice(i, 1);
+      renderPendingCovers();
+    };
+    row.append(img, fields, removeBtn);
+    list.appendChild(row);
   });
+  coverPendingEl.appendChild(list);
   const actions = document.createElement("div");
   actions.className = "cover-actions";
+  const shortenBtn = document.createElement("button");
+  shortenBtn.type = "button"; shortenBtn.className = "ghost-btn";
+  shortenBtn.textContent = "Alle trefwoorden inkorten tot artiest";
+  shortenBtn.onclick = () => {
+    pendingCovers.forEach((p) => { p.keyword = suggestKeyword(p.file.name); });
+    renderPendingCovers();
+    setCoverStatus("Alle trefwoorden ingekort tot de artiest. Controleer de lijst en tik op bewaren.");
+  };
   const saveBtn = document.createElement("button");
   saveBtn.type = "button"; saveBtn.className = "primary-btn";
   saveBtn.textContent = pendingCovers.length === 1 ? "Hoes bewaren" : `${pendingCovers.length} hoezen bewaren`;
@@ -512,7 +561,7 @@ function renderPendingCovers() {
     pendingCovers.forEach((p) => URL.revokeObjectURL(p.previewUrl));
     pendingCovers = []; renderPendingCovers();
   };
-  actions.append(saveBtn, cancelBtn);
+  actions.append(shortenBtn, saveBtn, cancelBtn);
   coverPendingEl.appendChild(actions);
 }
 function resizeImage(file) {
@@ -538,33 +587,46 @@ function resizeImage(file) {
 }
 async function savePendingCovers() {
   if (!pendingCovers.length) return;
-  const total = pendingCovers.length;
-  setCoverStatus(`Hoezen bewaren… 0 van ${total}`);
+  const items = pendingCovers;
+  pendingCovers = [];
+  renderPendingCovers();
+  const total = items.length;
+  setCoverStatus(`Hoezen bewaren\u2026 0 van ${total}`);
   await requestPersistence();
   const existing = new Set(covers.map((c) => c.name + "|" + (c.origSize || c.size)));
   let added = 0, skipped = 0, failed = 0, done = 0;
-  for (const p of pendingCovers) {
-    const key = p.file.name + "|" + p.file.size;
-    if (existing.has(key)) { skipped++; continue; }
-    try {
-      const blob = await resizeImage(p.file);
-      const record = { id: newId(), name: p.file.name, size: blob.size, origSize: p.file.size, keyword: (p.keyword || "").trim(), addedAt: Date.now(), blob };
-      await coverDb.put(record);
-      existing.add(key);
-      covers.push({ ...record, url: URL.createObjectURL(blob) });
-      added++;
-    } catch { failed++; }
-    URL.revokeObjectURL(p.previewUrl);
-    done++;
-    setCoverStatus(`Hoezen bewaren… ${done} van ${total}`);
+  // Vier tegelijk verkleinen/bewaren: veel sneller bij een hele stapel hoezen.
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const p = items[next++];
+      const key = p.file.name + "|" + p.file.size;
+      if (existing.has(key)) { skipped++; }
+      else {
+        existing.add(key);
+        try {
+          const blob = await resizeImage(p.file);
+          const record = { id: newId(), name: p.file.name, size: blob.size, origSize: p.file.size, keyword: (p.keyword || "").trim(), addedAt: Date.now(), blob };
+          await coverDb.put(record);
+          covers.push({ ...record, url: URL.createObjectURL(blob) });
+          added++;
+        } catch { failed++; }
+      }
+      URL.revokeObjectURL(p.previewUrl);
+      done++;
+      setCoverStatus(`Hoezen bewaren\u2026 ${done} van ${total}`);
+    }
   }
-  pendingCovers = [];
-  renderPendingCovers(); renderCovers(); renderPlaylist(); updateNowPlayingCover();
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  renderCovers(); renderPlaylist(); updateNowPlayingCover();
   const parts = [];
   if (added) parts.push(`${added} hoes${added === 1 ? "" : "en"} bewaard`);
   if (skipped) parts.push(`${skipped} al aanwezig, overgeslagen`);
   if (failed) parts.push(`${failed} niet gelukt`);
-  setCoverStatus(parts.join(" · ") + (added ? ". Tik op een hoes om het trefwoord aan te passen." : "."));
+  const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
+  setCoverStatus(parts.join(" \u00b7 ") + (added
+    ? (unlinked ? `. ${unlinked} hoes${unlinked === 1 ? "" : "en"} nog niet gekoppeld \u2014 die staan vooraan in de galerij met een gele rand; tik erop om het trefwoord aan te passen.` : ". Alle hoezen zijn gekoppeld.")
+    : "."));
 }
 function updateNowPlayingCover() {
   if (!currentCoverEl) return;
@@ -691,9 +753,10 @@ if (dedupeLibraryBtn) dedupeLibraryBtn.onclick = dedupeLibrary;
 if (coverInput) coverInput.onchange = () => {
   const files = Array.from(coverInput.files || []).filter((f) => f.type.startsWith("image/"));
   coverInput.value = "";
-  pendingCovers = files.map((file) => ({ file, keyword: keywordFromFilename(file.name), previewUrl: URL.createObjectURL(file) }));
+  pendingCovers = pendingCovers.concat(files.map((file) => ({ file, keyword: suggestKeyword(file.name), previewUrl: URL.createObjectURL(file) })));
   renderPendingCovers();
-  if (files.length) setCoverStatus("Vul per hoes een trefwoord in en tik op bewaren.");
+  if (files.length) setCoverStatus(`${pendingCovers.length} hoes${pendingCovers.length === 1 ? "" : "en"} in de lijst, trefwoorden al ingekort tot de artiest. Controleer en tik op bewaren.`);
+  if (coverPendingEl) coverPendingEl.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 if (coverRetryBtn) coverRetryBtn.onclick = () => { loadCovers(); };
 if (clearCoversBtn) clearCoversBtn.onclick = async () => {
