@@ -35,6 +35,24 @@
     </section>
 
     <section class="card">
+      <h2>Albumhoezen</h2>
+      <p class="hint">Foto's van je CD-hoezen (voor- en achterkant) blijven op dit toestel, net als je muziek. Ze worden niet geüpload. Wis je de sitegegevens van de browser, dan verdwijnen ook de hoezen.</p>
+      <p class="hint">Geef elke hoes een trefwoord, bijvoorbeeld de artiest of albumnaam. Alle nummers met dat woord in de titel krijgen die hoes.</p>
+      <label class="file-button">
+        <span>Hoezen toevoegen</span>
+        <input type="file" id="coverInput" accept="image/*" multiple />
+      </label>
+      <div id="coverPending"></div>
+      <p class="hint" id="coverInfo">Hoezen laden…</p>
+      <p class="status" id="coverStatus" role="status" aria-live="polite"></p>
+      <div id="coverGallery" class="cover-gallery"></div>
+      <div id="coverEditor"></div>
+      <div class="playlist-actions">
+        <button id="clearCoversBtn" class="ghost-btn" type="button">Alle hoezen wissen</button>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Online &amp; gratis muziek (blijvend)</h2>
       <p class="hint">Deze playlist wordt bewaard (online URL's en gratis nummers).</p>
       <div class="url-row">
@@ -46,6 +64,7 @@
 
     <section class="card now-playing">
       <h2>Nu speelt</h2>
+      <img id="currentCover" class="current-cover" alt="" hidden />
       <div id="currentTitle" class="current-title">Nog niets gekozen</div>
       <audio id="player" controls preload="none"></audio>
       <div class="controls-row">

@@ -18,7 +18,18 @@ const libraryInfoEl = document.getElementById("libraryInfo");
 const libraryStatusEl = document.getElementById("libraryStatus");
 const spotifyBtn = document.getElementById("spotifyBtn");
 const themePicker = document.getElementById("themePicker");
+const coverInput = document.getElementById("coverInput");
+const coverPendingEl = document.getElementById("coverPending");
+const coverInfoEl = document.getElementById("coverInfo");
+const coverStatusEl = document.getElementById("coverStatus");
+const coverGalleryEl = document.getElementById("coverGallery");
+const coverEditorEl = document.getElementById("coverEditor");
+const clearCoversBtn = document.getElementById("clearCoversBtn");
+const currentCoverEl = document.getElementById("currentCover");
 let tracks = [];
+let covers = [];
+let pendingCovers = [];
+let editingCoverId = null;
 let currentIndex = -1;
 let currentObjectUrl = null;
 let persistRequested = false;
@@ -79,24 +90,27 @@ function saveStoredTracks() {
 }
 const DB_NAME = "kgb-jukebox";
 const DB_STORE = "tracks";
+const COVER_STORE = "covers";
 let dbPromise = null;
 function openDb() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     if (!window.indexedDB) { reject(new Error("IndexedDB niet beschikbaar")); return; }
-    const req = window.indexedDB.open(DB_NAME, 1);
+    // Versie 2 voegt alleen de covers-store toe; bestaande tracks blijven staan.
+    const req = window.indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
       if (!req.result.objectStoreNames.contains(DB_STORE)) req.result.createObjectStore(DB_STORE, { keyPath: "id" });
+      if (!req.result.objectStoreNames.contains(COVER_STORE)) req.result.createObjectStore(COVER_STORE, { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error("Database openen mislukt"));
   });
   return dbPromise;
 }
-function idbRequest(makeRequest) {
+function idbRequest(makeRequest, storeName) {
   return openDb().then((db) => new Promise((resolve, reject) => {
-    const tx = db.transaction(DB_STORE, "readwrite");
-    const req = makeRequest(tx.objectStore(DB_STORE));
+    const tx = db.transaction(storeName || DB_STORE, "readwrite");
+    const req = makeRequest(tx.objectStore(storeName || DB_STORE));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error("Databasefout"));
     tx.onerror = () => reject(tx.error || new Error("Databasefout"));
@@ -107,6 +121,12 @@ const library = {
   put: (r) => idbRequest((s) => s.put(r)),
   remove: (id) => idbRequest((s) => s.delete(id)),
   clear: () => idbRequest((s) => s.clear()),
+};
+const coverDb = {
+  all: () => idbRequest((s) => s.getAll(), COVER_STORE),
+  put: (r) => idbRequest((s) => s.put(r), COVER_STORE),
+  remove: (id) => idbRequest((s) => s.delete(id), COVER_STORE),
+  clear: () => idbRequest((s) => s.clear(), COVER_STORE),
 };
 function newId() {
   return (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
@@ -221,6 +241,213 @@ async function dedupeLibrary() {
   renderPlaylist(); updateLibraryInfo();
   setStatus(`${dupes.length} dubbele nummer${dupes.length === 1 ? "" : "s"} verwijderd.`);
 }
+function normalizeText(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\.[a-z0-9]+$/i, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function coverForTrack(track) {
+  const name = normalizeText(track && track.name);
+  if (!name) return null;
+  let best = null;
+  for (const c of covers) {
+    const kw = normalizeText(c.keyword);
+    if (kw && name.includes(kw) && (!best || kw.length > normalizeText(best.keyword).length)) best = c;
+  }
+  return best;
+}
+function linkedCount(cover) {
+  const kw = normalizeText(cover.keyword);
+  if (!kw) return 0;
+  return tracks.filter((t) => normalizeText(t.name).includes(kw)).length;
+}
+function setCoverStatus(msg) { if (coverStatusEl) coverStatusEl.textContent = msg; }
+function updateCoverInfo() {
+  if (!coverInfoEl) return;
+  if (!covers.length) { coverInfoEl.textContent = "Nog geen hoezen. Kies foto's van je CD-hoezen om te beginnen."; return; }
+  const total = covers.reduce((s, c) => s + (c.size || 0), 0);
+  const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
+  coverInfoEl.textContent = `${covers.length} hoes${covers.length === 1 ? "" : "en"} · ${formatSize(total)} op dit toestel` +
+    (unlinked ? ` · ${unlinked} nog niet gekoppeld aan een nummer` : " · allemaal gekoppeld");
+}
+function renderCovers() {
+  if (coverGalleryEl) {
+    coverGalleryEl.innerHTML = "";
+    covers.forEach((c) => {
+      const count = linkedCount(c);
+      const item = document.createElement("div");
+      item.className = "cover-item" + (count === 0 ? " unlinked" : "");
+      item.title = "Tik om trefwoord te wijzigen of hoes te verwijderen";
+      const img = document.createElement("img");
+      img.src = c.url; img.alt = c.keyword || c.name;
+      const kw = document.createElement("div");
+      kw.className = "cover-keyword";
+      kw.textContent = c.keyword || "(geen trefwoord)";
+      const cnt = document.createElement("div");
+      cnt.className = "cover-count";
+      cnt.textContent = count === 0 ? "nog niet gekoppeld" : `${count} nummer${count === 1 ? "" : "s"}`;
+      item.append(img, kw, cnt);
+      item.onclick = () => { editingCoverId = c.id; renderCoverEditor(); };
+      coverGalleryEl.appendChild(item);
+    });
+  }
+  updateCoverInfo();
+  renderCoverEditor();
+}
+function renderCoverEditor() {
+  if (!coverEditorEl) return;
+  coverEditorEl.innerHTML = "";
+  const cover = covers.find((c) => c.id === editingCoverId);
+  if (!cover) return;
+  const box = document.createElement("div");
+  box.className = "cover-editor-box";
+  const img = document.createElement("img");
+  img.src = cover.url; img.alt = cover.keyword || cover.name;
+  const label = document.createElement("label");
+  label.textContent = "Trefwoord (artiest of album)";
+  const input = document.createElement("input");
+  input.type = "text"; input.value = cover.keyword || "";
+  input.placeholder = "Bijv. Corry Konings";
+  label.appendChild(input);
+  box.append(img, label);
+  const actions = document.createElement("div");
+  actions.className = "cover-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button"; saveBtn.className = "primary-btn"; saveBtn.textContent = "Bewaren";
+  saveBtn.onclick = async () => {
+    cover.keyword = input.value.trim();
+    try { await coverDb.put({ id: cover.id, name: cover.name, size: cover.size, origSize: cover.origSize, keyword: cover.keyword, addedAt: cover.addedAt, blob: cover.blob }); } catch {}
+    editingCoverId = null;
+    renderCovers(); renderPlaylist(); updateNowPlayingCover();
+    setCoverStatus(cover.keyword ? `Hoes gekoppeld aan ${linkedCount(cover)} nummer(s) met "${cover.keyword}".` : "Trefwoord gewist; deze hoes hangt nu nergens aan.");
+  };
+  const delBtn = document.createElement("button");
+  delBtn.type = "button"; delBtn.className = "ghost-btn"; delBtn.textContent = "Hoes verwijderen";
+  delBtn.onclick = async () => {
+    if (!window.confirm("Deze hoes verwijderen? Je muziek blijft staan.")) return;
+    try { await coverDb.remove(cover.id); } catch {}
+    URL.revokeObjectURL(cover.url);
+    covers = covers.filter((c) => c.id !== cover.id);
+    editingCoverId = null;
+    renderCovers(); renderPlaylist(); updateNowPlayingCover();
+    setCoverStatus("Hoes verwijderd.");
+  };
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button"; closeBtn.className = "ghost-btn"; closeBtn.textContent = "Sluiten";
+  closeBtn.onclick = () => { editingCoverId = null; renderCoverEditor(); };
+  actions.append(saveBtn, delBtn, closeBtn);
+  coverEditorEl.append(box, actions);
+  input.focus();
+}
+async function loadCovers() {
+  try {
+    const records = await coverDb.all();
+    covers = (records || []).filter((r) => r && r.blob)
+      .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))
+      .map((r) => ({ id: r.id, name: r.name, size: r.size, origSize: r.origSize, keyword: r.keyword || "", addedAt: r.addedAt, blob: r.blob, url: URL.createObjectURL(r.blob) }));
+  } catch {
+    setCoverStatus("Hoezen laden lukte niet in deze browser.");
+  }
+  renderCovers(); renderPlaylist(); updateNowPlayingCover();
+}
+function keywordFromFilename(name) {
+  const base = String(name || "").replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").trim();
+  if (!base || /^(img|dsc|pxl|photo|foto|image|afbeelding|scan|screenshot)[\s\d]*$/i.test(base)) return "";
+  if (/^[\d\s]+$/.test(base)) return "";
+  if (/[0-9a-f]{8,}[\s-][0-9a-f]{4,}/i.test(base)) return "";
+  return base;
+}
+function renderPendingCovers() {
+  if (!coverPendingEl) return;
+  coverPendingEl.innerHTML = "";
+  if (!pendingCovers.length) return;
+  pendingCovers.forEach((p, i) => {
+    const row = document.createElement("div");
+    row.className = "cover-pending-item";
+    const img = document.createElement("img");
+    img.src = p.previewUrl; img.alt = p.file.name;
+    const label = document.createElement("label");
+    label.textContent = "Trefwoord voor deze hoes";
+    const input = document.createElement("input");
+    input.type = "text"; input.value = p.keyword;
+    input.placeholder = "Bijv. Corry Konings";
+    input.oninput = () => { pendingCovers[i].keyword = input.value; };
+    label.appendChild(input);
+    row.append(img, label);
+    coverPendingEl.appendChild(row);
+  });
+  const actions = document.createElement("div");
+  actions.className = "cover-actions";
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button"; saveBtn.className = "primary-btn";
+  saveBtn.textContent = pendingCovers.length === 1 ? "Hoes bewaren" : `${pendingCovers.length} hoezen bewaren`;
+  saveBtn.onclick = savePendingCovers;
+  const cancelBtn = document.createElement("button");
+  cancelBtn.type = "button"; cancelBtn.className = "ghost-btn"; cancelBtn.textContent = "Annuleren";
+  cancelBtn.onclick = () => {
+    pendingCovers.forEach((p) => URL.revokeObjectURL(p.previewUrl));
+    pendingCovers = []; renderPendingCovers();
+  };
+  actions.append(saveBtn, cancelBtn);
+  coverPendingEl.appendChild(actions);
+}
+function resizeImage(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const max = 800;
+      const scale = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+      if (scale >= 1 && file.size < 400000) { resolve(file); return; }
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => resolve(blob || file), "image/jpeg", 0.82);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
+    img.src = url;
+  });
+}
+async function savePendingCovers() {
+  if (!pendingCovers.length) return;
+  await requestPersistence();
+  const existing = new Set(covers.map((c) => c.name + "|" + (c.origSize || c.size)));
+  let added = 0, skipped = 0, failed = 0;
+  for (const p of pendingCovers) {
+    const key = p.file.name + "|" + p.file.size;
+    if (existing.has(key)) { skipped++; continue; }
+    try {
+      const blob = await resizeImage(p.file);
+      const record = { id: newId(), name: p.file.name, size: blob.size, origSize: p.file.size, keyword: (p.keyword || "").trim(), addedAt: Date.now(), blob };
+      await coverDb.put(record);
+      existing.add(key);
+      covers.push({ ...record, url: URL.createObjectURL(blob) });
+      added++;
+    } catch { failed++; }
+    URL.revokeObjectURL(p.previewUrl);
+  }
+  pendingCovers = [];
+  renderPendingCovers(); renderCovers(); renderPlaylist(); updateNowPlayingCover();
+  const parts = [];
+  if (added) parts.push(`${added} hoes${added === 1 ? "" : "en"} bewaard`);
+  if (skipped) parts.push(`${skipped} al aanwezig, overgeslagen`);
+  if (failed) parts.push(`${failed} niet gelukt`);
+  setCoverStatus(parts.join(" · ") + (added ? ". Tik op een hoes om het trefwoord aan te passen." : "."));
+}
+function updateNowPlayingCover() {
+  if (!currentCoverEl) return;
+  const track = tracks[currentIndex];
+  const cover = track ? coverForTrack(track) : null;
+  if (cover) {
+    currentCoverEl.src = cover.url;
+    currentCoverEl.alt = cover.keyword || "";
+    currentCoverEl.hidden = false;
+  } else {
+    currentCoverEl.hidden = true;
+    currentCoverEl.removeAttribute("src");
+  }
+}
 function renderPlaylist() {
   playlistEl.innerHTML = "";
   if (!tracks.length) {
@@ -234,6 +461,15 @@ function renderPlaylist() {
     const li = document.createElement("li");
     li.dataset.index = i;
     li.className = i === currentIndex ? "active" : "";
+    const cover = coverForTrack(t);
+    if (cover) {
+      const thumb = document.createElement("img");
+      thumb.className = "track-thumb";
+      thumb.src = cover.url;
+      thumb.alt = "";
+      thumb.loading = "lazy";
+      li.appendChild(thumb);
+    }
     const name = document.createElement("span");
     name.className = "track-name";
     name.textContent = t.name;
@@ -259,6 +495,7 @@ function stopPlayback() {
   player.removeAttribute("src");
   if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
   currentTitleEl.textContent = "Nog niets gekozen";
+  if (currentCoverEl) { currentCoverEl.hidden = true; currentCoverEl.removeAttribute("src"); }
 }
 function playTrack(index) {
   if (index < 0 || index >= tracks.length) return;
@@ -273,6 +510,7 @@ function playTrack(index) {
   }
   player.play().catch(() => {});
   currentTitleEl.textContent = track.name;
+  updateNowPlayingCover();
   renderPlaylist();
 }
 fileInput.onchange = async () => {
@@ -310,6 +548,22 @@ clearBtn.onclick = () => {
 };
 if (clearLibraryBtn) clearLibraryBtn.onclick = clearLibrary;
 if (dedupeLibraryBtn) dedupeLibraryBtn.onclick = dedupeLibrary;
+if (coverInput) coverInput.onchange = () => {
+  const files = Array.from(coverInput.files || []).filter((f) => f.type.startsWith("image/"));
+  coverInput.value = "";
+  pendingCovers = files.map((file) => ({ file, keyword: keywordFromFilename(file.name), previewUrl: URL.createObjectURL(file) }));
+  renderPendingCovers();
+  if (files.length) setCoverStatus("Vul per hoes een trefwoord in en tik op bewaren.");
+};
+if (clearCoversBtn) clearCoversBtn.onclick = async () => {
+  if (!covers.length) { setCoverStatus("Er zijn nog geen hoezen."); return; }
+  if (!window.confirm(`Alle ${covers.length} hoezen verwijderen? Je muziek blijft staan.`)) return;
+  try { await coverDb.clear(); } catch {}
+  covers.forEach((c) => URL.revokeObjectURL(c.url));
+  covers = []; editingCoverId = null;
+  renderCovers(); renderPlaylist(); updateNowPlayingCover();
+  setCoverStatus("Alle hoezen verwijderd. Je muziek is blijven staan.");
+};
 prevBtn.onclick = () => { if (tracks.length) playTrack(currentIndex <= 0 ? tracks.length - 1 : currentIndex - 1); };
 nextBtn.onclick = () => { if (tracks.length) playTrack((currentIndex + 1) % tracks.length); };
 shuffleBtn.onclick = () => { if (tracks.length) playTrack(Math.floor(Math.random() * tracks.length)); };
@@ -328,4 +582,5 @@ loadStoredTracks();
 renderPlaylist();
 player.volume = 0.8;
 loadLibrary();
+loadCovers();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("service-worker.js").catch(() => {});
