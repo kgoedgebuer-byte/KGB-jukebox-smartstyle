@@ -26,6 +26,8 @@ const coverGalleryEl = document.getElementById("coverGallery");
 const coverEditorEl = document.getElementById("coverEditor");
 const clearCoversBtn = document.getElementById("clearCoversBtn");
 const coverRetryBtn = document.getElementById("coverRetryBtn");
+const coverPackageInput = document.getElementById("coverPackageInput");
+const clearKeywordlessCoversBtn = document.getElementById("clearKeywordlessCoversBtn");
 const currentCoverEl = document.getElementById("currentCover");
 let tracks = [];
 let covers = [];
@@ -268,7 +270,7 @@ async function addFilesToLibrary(files) {
   let added = 0, skipped = 0, failed = 0, quota = false;
   for (const file of files) {
     const key = file.name + "|" + file.size;
-    if (existing.has(key)) { skipped++; done++; URL.revokeObjectURL(p.previewUrl); setCoverStatus(`Hoezen bewaren\u2026 ${done} van ${total}`); continue; }
+    if (existing.has(key)) { skipped++; continue; }
     const record = { id: newId(), name: file.name, size: file.size, type: file.type || "audio/*", addedAt: Date.now(), blob: file };
     try {
       await library.put(record);
@@ -365,13 +367,14 @@ function linkedCount(cover) {
   return n;
 }
 function setCoverStatus(msg) { if (coverStatusEl) coverStatusEl.textContent = msg; }
+function hoesWoord(n) { return n === 1 ? "hoes" : "hoezen"; }
 function updateCoverInfo() {
   if (!coverInfoEl) return;
   if (coversLoading && !covers.length) { coverInfoEl.textContent = "Hoezen laden…"; return; }
   if (!covers.length) { coverInfoEl.textContent = "Nog geen hoezen. Kies foto's van je CD-hoezen om te beginnen."; return; }
   const total = covers.reduce((s, c) => s + (c.size || 0), 0);
   const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
-  coverInfoEl.textContent = `${covers.length} hoes${covers.length === 1 ? "" : "en"} · ${formatSize(total)} op dit toestel` +
+  coverInfoEl.textContent = `${covers.length} ${hoesWoord(covers.length)} · ${formatSize(total)} op dit toestel` +
     (unlinked ? ` · ${unlinked} nog niet gekoppeld aan een nummer` : " · allemaal gekoppeld");
 }
 function renderCovers() {
@@ -504,7 +507,7 @@ function renderPendingCovers() {
   const head = document.createElement("div");
   head.className = "cover-pending-head";
   const title = document.createElement("strong");
-  title.textContent = `${pendingCovers.length} hoes${pendingCovers.length === 1 ? "" : "en"} klaar om te bewaren`;
+  title.textContent = `${pendingCovers.length} ${hoesWoord(pendingCovers.length)} klaar om te bewaren`;
   const hint = document.createElement("span");
   hint.textContent = "Trefwoord is al ingekort tot de artiest. Pas alleen aan wat niet klopt.";
   head.append(title, hint);
@@ -525,6 +528,8 @@ function renderPendingCovers() {
     input.type = "text"; input.value = p.keyword;
     input.placeholder = "Artiest (trefwoord)";
     input.setAttribute("aria-label", "Trefwoord voor " + p.file.name);
+    input.dataset.pendingIndex = i;
+    input.className = "cover-pending-keyword";
     input.oninput = () => { pendingCovers[i].keyword = input.value; };
     fields.append(fname, input);
     const removeBtn = document.createElement("button");
@@ -587,6 +592,14 @@ function resizeImage(file) {
 }
 async function savePendingCovers() {
   if (!pendingCovers.length) return;
+  // Lees de velden rechtstreeks uit het scherm: sommige telefoons vuren
+  // geen input-event af, en dan zou het getypte trefwoord verloren gaan.
+  if (coverPendingEl) {
+    coverPendingEl.querySelectorAll(".cover-pending-keyword").forEach((input) => {
+      const i = Number(input.dataset.pendingIndex);
+      if (pendingCovers[i]) pendingCovers[i].keyword = input.value;
+    });
+  }
   const items = pendingCovers;
   pendingCovers = [];
   renderPendingCovers();
@@ -620,13 +633,121 @@ async function savePendingCovers() {
   await Promise.all([worker(), worker(), worker(), worker()]);
   renderCovers(); renderPlaylist(); updateNowPlayingCover();
   const parts = [];
-  if (added) parts.push(`${added} hoes${added === 1 ? "" : "en"} bewaard`);
+  if (added) parts.push(`${added} ${hoesWoord(added)} bewaard`);
   if (skipped) parts.push(`${skipped} al aanwezig, overgeslagen`);
   if (failed) parts.push(`${failed} niet gelukt`);
   const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
   setCoverStatus(parts.join(" \u00b7 ") + (added
     ? (unlinked ? `. ${unlinked} hoes${unlinked === 1 ? "" : "en"} nog niet gekoppeld \u2014 die staan vooraan in de galerij met een gele rand; tik erop om het trefwoord aan te passen.` : ". Alle hoezen zijn gekoppeld.")
     : "."));
+}
+// --- Hoezenpakket importeren -------------------------------------------------
+// Eén .json-bestand met { "covers": [{ "keyword": "ABBA", "image": "data:image/jpeg;base64,..." }] }
+// (ook "imageBase64" zonder data:-prefix en een kale lijst worden aanvaard).
+// Zo hangt niets af van bestandsnamen die de fotokiezer van de telefoon doorgeeft.
+function coverImageHash(str) {
+  let h = 5381;
+  const step = Math.max(1, Math.floor(str.length / 4096));
+  for (let i = 0; i < str.length; i += step) h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+  return str.length + ":" + h.toString(16);
+}
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Afbeelding lezen mislukt"));
+    reader.readAsDataURL(blob);
+  });
+}
+async function existingCoverKeys() {
+  const keys = new Set();
+  for (const c of covers) {
+    const kw = normalizeText(c.keyword);
+    if (!kw || !c.blob) continue;
+    try { keys.add(kw + "|" + coverImageHash(await blobToDataUrl(c.blob))); } catch {}
+  }
+  return keys;
+}
+function parseCoverPackage(text) {
+  let data;
+  try { data = JSON.parse(text); }
+  catch { throw new Error("Dit bestand is geen geldig hoezenpakket (geen JSON). Kies het .json-bestand van het pakket."); }
+  const list = Array.isArray(data) ? data : (data && Array.isArray(data.covers) ? data.covers : null);
+  if (!list) throw new Error("In dit bestand zit geen hoezenlijst. Kies het .json-bestand van het hoezenpakket.");
+  if (!list.length) throw new Error("Dit hoezenpakket is leeg.");
+  if (list.length > 500) throw new Error("Dit pakket bevat meer dan 500 hoezen; dat is te veel in één keer.");
+  return list.map((item, i) => {
+    const keyword = item && typeof item.keyword === "string" ? item.keyword.trim() : "";
+    let image = item && (typeof item.image === "string" ? item.image
+      : typeof item.imageBase64 === "string" ? item.imageBase64
+      : typeof item.dataUrl === "string" ? item.dataUrl : "");
+    if (!keyword) throw new Error(`Hoes ${i + 1} in het pakket heeft geen trefwoord. Het pakket is niet geïmporteerd.`);
+    if (!image) throw new Error(`Hoes "${keyword}" in het pakket heeft geen afbeelding. Het pakket is niet geïmporteerd.`);
+    if (!image.startsWith("data:")) image = "data:image/jpeg;base64," + image;
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,[a-z0-9+/=\s]+$/i.test(image)) {
+      throw new Error(`De afbeelding van "${keyword}" in het pakket is ongeldig. Het pakket is niet geïmporteerd.`);
+    }
+    return { keyword, image };
+  });
+}
+async function importCoverPackage(file) {
+  if (!file) return;
+  setCoverStatus("Hoezenpakket lezen…");
+  let items;
+  try {
+    if (file.size > 30 * 1024 * 1024) throw new Error("Dit pakket is groter dan 30 MB; dat is te groot om te importeren.");
+    items = parseCoverPackage(await file.text());
+  } catch (err) {
+    setCoverStatus(err && err.message ? err.message : "Hoezenpakket lezen lukte niet.");
+    return;
+  }
+  await requestPersistence();
+  const existing = await existingCoverKeys();
+  let added = 0, skipped = 0, failed = 0, done = 0;
+  const total = items.length;
+  setCoverStatus(`Hoezenpakket importeren… 0 van ${total}`);
+  for (const item of items) {
+    const key = normalizeText(item.keyword) + "|" + coverImageHash(item.image);
+    if (existing.has(key)) { skipped++; }
+    else {
+      existing.add(key);
+      try {
+        const blob = await (await fetch(item.image)).blob();
+        if (!blob.size) throw new Error("leeg");
+        const record = { id: newId(), name: item.keyword + ".jpg", size: blob.size, origSize: blob.size, keyword: item.keyword, addedAt: Date.now(), blob };
+        await coverDb.put(record);
+        covers.push({ ...record, url: URL.createObjectURL(blob) });
+        added++;
+      } catch { failed++; }
+    }
+    done++;
+    setCoverStatus(`Hoezenpakket importeren… ${done} van ${total}`);
+  }
+  renderCovers(); renderPlaylist(); updateNowPlayingCover();
+  const parts = [];
+  if (added) parts.push(`${added} ${hoesWoord(added)} geïmporteerd met trefwoord`);
+  if (skipped) parts.push(`${skipped} al aanwezig, overgeslagen`);
+  if (failed) parts.push(`${failed} niet gelukt`);
+  const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
+  setCoverStatus(parts.join(" · ") + "." + (unlinked
+    ? ` ${unlinked} ${hoesWoord(unlinked)} nog niet gekoppeld aan een nummer (gele rand vooraan in de galerij).`
+    : " Alle hoezen zijn gekoppeld."));
+}
+async function clearKeywordlessCovers() {
+  const targets = covers.filter((c) => !(c.keyword || "").trim());
+  if (!targets.length) { setCoverStatus("Er zijn geen hoezen zonder trefwoord."); return; }
+  if (!window.confirm(`${targets.length} ${hoesWoord(targets.length)} zonder trefwoord verwijderen? Hoezen met trefwoord en je muziek blijven staan.`)) return;
+  let removed = 0, failed = 0;
+  const removedIds = new Set();
+  for (const c of targets) {
+    try { await coverDb.remove(c.id); URL.revokeObjectURL(c.url); removed++; removedIds.add(c.id); }
+    catch { failed++; }
+  }
+  covers = covers.filter((c) => !removedIds.has(c.id));
+  if (editingCoverId && removedIds.has(editingCoverId)) editingCoverId = null;
+  renderCovers(); renderPlaylist(); updateNowPlayingCover();
+  setCoverStatus(`${removed} ${hoesWoord(removed)} zonder trefwoord verwijderd.` +
+    (failed ? ` ${failed} verwijderen lukte niet; probeer het opnieuw.` : " Hoezen met trefwoord en je muziek zijn blijven staan."));
 }
 function updateNowPlayingCover() {
   if (!currentCoverEl) return;
@@ -755,10 +876,16 @@ if (coverInput) coverInput.onchange = () => {
   coverInput.value = "";
   pendingCovers = pendingCovers.concat(files.map((file) => ({ file, keyword: suggestKeyword(file.name), previewUrl: URL.createObjectURL(file) })));
   renderPendingCovers();
-  if (files.length) setCoverStatus(`${pendingCovers.length} hoes${pendingCovers.length === 1 ? "" : "en"} in de lijst, trefwoorden al ingekort tot de artiest. Controleer en tik op bewaren.`);
+  if (files.length) setCoverStatus(`${pendingCovers.length} ${hoesWoord(pendingCovers.length)} in de lijst, trefwoorden al ingekort tot de artiest. Controleer en tik op bewaren.`);
   if (coverPendingEl) coverPendingEl.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 if (coverRetryBtn) coverRetryBtn.onclick = () => { loadCovers(); };
+if (coverPackageInput) coverPackageInput.onchange = async () => {
+  const file = coverPackageInput.files && coverPackageInput.files[0];
+  coverPackageInput.value = "";
+  await importCoverPackage(file);
+};
+if (clearKeywordlessCoversBtn) clearKeywordlessCoversBtn.onclick = clearKeywordlessCovers;
 if (clearCoversBtn) clearCoversBtn.onclick = async () => {
   if (!covers.length) { setCoverStatus("Er zijn nog geen hoezen."); return; }
   if (!window.confirm(`Alle ${covers.length} hoezen verwijderen? Je muziek blijft staan.`)) return;
