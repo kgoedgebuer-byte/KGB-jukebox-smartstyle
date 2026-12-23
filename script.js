@@ -25,6 +25,7 @@ const coverStatusEl = document.getElementById("coverStatus");
 const coverGalleryEl = document.getElementById("coverGallery");
 const coverEditorEl = document.getElementById("coverEditor");
 const clearCoversBtn = document.getElementById("clearCoversBtn");
+const coverRetryBtn = document.getElementById("coverRetryBtn");
 const currentCoverEl = document.getElementById("currentCover");
 let tracks = [];
 let covers = [];
@@ -90,44 +91,129 @@ function saveStoredTracks() {
 }
 const DB_NAME = "kgb-jukebox";
 const DB_STORE = "tracks";
+// Hoezen staan in een eigen database, los van de (grote) muziekbibliotheek,
+// zodat hoezen laden nooit hoeft te wachten op duizenden nummers.
+const COVER_DB_NAME = "kgb-jukebox-covers";
 const COVER_STORE = "covers";
+function withTimeout(promise, ms, message) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => setTimeout(() => reject(new Error(message || "Time-out")), ms)),
+  ]);
+}
+function openNamedDb(name, version, stores) {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) { reject(new Error("IndexedDB niet beschikbaar")); return; }
+    const req = version ? window.indexedDB.open(name, version) : window.indexedDB.open(name);
+    req.onupgradeneeded = () => {
+      (stores || []).forEach((store) => {
+        if (!req.result.objectStoreNames.contains(store)) req.result.createObjectStore(store, { keyPath: "id" });
+      });
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      // Geef de verbinding vrij als een ander tabblad/venster een upgrade nodig heeft.
+      db.onversionchange = () => { try { db.close(); } catch {} };
+      resolve(db);
+    };
+    req.onerror = () => reject(req.error || new Error("Database openen mislukt"));
+    req.onblocked = () => reject(new Error("Database geblokkeerd door een ander venster van de jukebox"));
+  });
+}
 let dbPromise = null;
 function openDb() {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    if (!window.indexedDB) { reject(new Error("IndexedDB niet beschikbaar")); return; }
-    // Versie 2 voegt alleen de covers-store toe; bestaande tracks blijven staan.
-    const req = window.indexedDB.open(DB_NAME, 2);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(DB_STORE)) req.result.createObjectStore(DB_STORE, { keyPath: "id" });
-      if (!req.result.objectStoreNames.contains(COVER_STORE)) req.result.createObjectStore(COVER_STORE, { keyPath: "id" });
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error("Database openen mislukt"));
-  });
+  if (!dbPromise) {
+    // Versie 2 voegde de covers-store toe; bestaande tracks blijven staan.
+    dbPromise = withTimeout(openNamedDb(DB_NAME, 2, [DB_STORE, COVER_STORE]), 15000, "Bibliotheek openen duurde te lang")
+      .catch((err) => { dbPromise = null; throw err; });
+  }
   return dbPromise;
 }
-function idbRequest(makeRequest, storeName) {
-  return openDb().then((db) => new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName || DB_STORE, "readwrite");
-    const req = makeRequest(tx.objectStore(storeName || DB_STORE));
+let coverDbPromise = null;
+function openCoverDb() {
+  if (!coverDbPromise) {
+    coverDbPromise = withTimeout(openNamedDb(COVER_DB_NAME, 1, [COVER_STORE]), 10000, "Hoezen-database openen duurde te lang")
+      .catch((err) => { coverDbPromise = null; throw err; });
+  }
+  return coverDbPromise;
+}
+function idbRequest(openFn, storeName, mode, makeRequest, timeoutMs) {
+  const work = openFn().then((db) => new Promise((resolve, reject) => {
+    let tx;
+    try { tx = db.transaction(storeName, mode || "readwrite"); }
+    catch (err) { reject(err); return; }
+    const req = makeRequest(tx.objectStore(storeName));
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error("Databasefout"));
     tx.onerror = () => reject(tx.error || new Error("Databasefout"));
+    tx.onabort = () => reject(tx.error || new Error("Databasebewerking afgebroken"));
   }));
+  return withTimeout(work, timeoutMs || 15000, "Databasebewerking duurde te lang");
 }
 const library = {
-  all: () => idbRequest((s) => s.getAll()),
-  put: (r) => idbRequest((s) => s.put(r)),
-  remove: (id) => idbRequest((s) => s.delete(id)),
-  clear: () => idbRequest((s) => s.clear()),
+  get: (id) => idbRequest(openDb, DB_STORE, "readonly", (s) => s.get(id)),
+  put: (r) => idbRequest(openDb, DB_STORE, "readwrite", (s) => s.put(r), 30000),
+  remove: (id) => idbRequest(openDb, DB_STORE, "readwrite", (s) => s.delete(id)),
+  clear: () => idbRequest(openDb, DB_STORE, "readwrite", (s) => s.clear(), 30000),
 };
+async function loadLibraryMeta() {
+  const db = await openDb();
+  const work = new Promise((resolve, reject) => {
+    const out = [];
+    let tx;
+    try { tx = db.transaction(DB_STORE, "readonly"); }
+    catch (err) { reject(err); return; }
+    const req = tx.objectStore(DB_STORE).openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        const r = cursor.value || {};
+        if (r.blob) out.push({ id: r.id, name: r.name, size: r.size, addedAt: r.addedAt });
+        cursor.continue();
+      } else resolve(out);
+    };
+    req.onerror = () => reject(req.error || new Error("Databasefout"));
+    tx.onerror = () => reject(tx.error || new Error("Databasefout"));
+    tx.onabort = () => reject(tx.error || new Error("Databasebewerking afgebroken"));
+  });
+  return withTimeout(work, 60000, "Bibliotheek laden duurde te lang");
+}
 const coverDb = {
-  all: () => idbRequest((s) => s.getAll(), COVER_STORE),
-  put: (r) => idbRequest((s) => s.put(r), COVER_STORE),
-  remove: (id) => idbRequest((s) => s.delete(id), COVER_STORE),
-  clear: () => idbRequest((s) => s.clear(), COVER_STORE),
+  all: () => idbRequest(openCoverDb, COVER_STORE, "readonly", (s) => s.getAll(), 10000),
+  put: (r) => idbRequest(openCoverDb, COVER_STORE, "readwrite", (s) => s.put(r), 15000),
+  remove: (id) => idbRequest(openCoverDb, COVER_STORE, "readwrite", (s) => s.delete(id)),
+  clear: () => idbRequest(openCoverDb, COVER_STORE, "readwrite", (s) => s.clear()),
 };
+// Eenmalige overname van hoezen uit de oude gedeelde database (versie 2),
+// als die er zijn. Faalt dit, dan blijft de nieuwe database gewoon werken.
+async function migrateOldCovers() {
+  try {
+    if (localStorage.getItem("kgb_covers_migrated") === "1") return;
+  } catch {}
+  const existing = await coverDb.all();
+  if (existing && existing.length) {
+    try { localStorage.setItem("kgb_covers_migrated", "1"); } catch {}
+    return;
+  }
+  const oldDb = await withTimeout(openNamedDb(DB_NAME, null, []), 8000, "Oude database openen duurde te lang");
+  try {
+    if (!oldDb.objectStoreNames.contains(COVER_STORE)) {
+      try { localStorage.setItem("kgb_covers_migrated", "1"); } catch {}
+      return;
+    }
+    const records = await withTimeout(new Promise((resolve, reject) => {
+      const req = oldDb.transaction(COVER_STORE, "readonly").objectStore(COVER_STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error || new Error("Databasefout"));
+    }), 8000, "Oude hoezen lezen duurde te lang");
+    for (const r of records) {
+      if (r && r.blob) await coverDb.put(r);
+    }
+    try { localStorage.setItem("kgb_covers_migrated", "1"); } catch {}
+  } finally {
+    try { oldDb.close(); } catch {}
+  }
+}
 function newId() {
   return (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
     : Date.now() + "-" + Math.random().toString(16).slice(2);
@@ -161,15 +247,19 @@ async function requestPersistence() {
 }
 async function loadLibrary() {
   try {
-    const records = await library.all();
-    const local = (records || []).filter((r) => r && r.blob)
+    // Alleen titels/groottes laden; de audio zelf blijft in de database
+    // tot een nummer echt wordt afgespeeld.
+    const records = await loadLibraryMeta();
+    const local = (records || [])
       .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))
-      .map((r) => ({ type: "local", id: r.id, name: r.name, size: r.size, blob: r.blob }));
+      .map((r) => ({ type: "local", id: r.id, name: r.name, size: r.size }));
     tracks = [...local, ...tracks.filter((t) => t.type !== "local")];
   } catch {
-    setStatus("Bibliotheek laden lukte niet in deze browser. Online nummers werken nog wel.");
+    setStatus("Bibliotheek laden lukte niet in deze browser. Online nummers werken nog wel. Wis geen sitegegevens; sluit de app en open hem opnieuw.");
   }
   renderPlaylist(); updateLibraryInfo();
+  // Hoezen opnieuw koppelen nu de titels bekend zijn.
+  renderCovers(); updateNowPlayingCover();
 }
 async function addFilesToLibrary(files) {
   if (!files.length) return;
@@ -183,7 +273,7 @@ async function addFilesToLibrary(files) {
     try {
       await library.put(record);
       existing.add(key);
-      tracks.push({ type: "local", id: record.id, name: record.name, size: record.size, blob: file });
+      tracks.push({ type: "local", id: record.id, name: record.name, size: record.size });
       added++;
     } catch (err) {
       failed++;
@@ -245,24 +335,39 @@ function normalizeText(s) {
   return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .replace(/\.[a-z0-9]+$/i, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 }
+function trackNorm(track) {
+  if (!track) return "";
+  if (track._norm === undefined) track._norm = normalizeText(track.name);
+  return track._norm;
+}
+function coverKw(cover) {
+  if (cover._kw === undefined || cover._kwSource !== cover.keyword) {
+    cover._kw = normalizeText(cover.keyword);
+    cover._kwSource = cover.keyword;
+  }
+  return cover._kw;
+}
 function coverForTrack(track) {
-  const name = normalizeText(track && track.name);
-  if (!name) return null;
-  let best = null;
+  const name = trackNorm(track);
+  if (!name || !covers.length) return null;
+  let best = null, bestLen = 0;
   for (const c of covers) {
-    const kw = normalizeText(c.keyword);
-    if (kw && name.includes(kw) && (!best || kw.length > normalizeText(best.keyword).length)) best = c;
+    const kw = coverKw(c);
+    if (kw && kw.length > bestLen && name.includes(kw)) { best = c; bestLen = kw.length; }
   }
   return best;
 }
 function linkedCount(cover) {
-  const kw = normalizeText(cover.keyword);
+  const kw = coverKw(cover);
   if (!kw) return 0;
-  return tracks.filter((t) => normalizeText(t.name).includes(kw)).length;
+  let n = 0;
+  for (const t of tracks) if (trackNorm(t).includes(kw)) n++;
+  return n;
 }
 function setCoverStatus(msg) { if (coverStatusEl) coverStatusEl.textContent = msg; }
 function updateCoverInfo() {
   if (!coverInfoEl) return;
+  if (coversLoading && !covers.length) { coverInfoEl.textContent = "Hoezen laden…"; return; }
   if (!covers.length) { coverInfoEl.textContent = "Nog geen hoezen. Kies foto's van je CD-hoezen om te beginnen."; return; }
   const total = covers.reduce((s, c) => s + (c.size || 0), 0);
   const unlinked = covers.filter((c) => linkedCount(c) === 0).length;
@@ -338,16 +443,36 @@ function renderCoverEditor() {
   coverEditorEl.append(box, actions);
   input.focus();
 }
+let coversLoading = false;
 async function loadCovers() {
+  if (coversLoading) return;
+  coversLoading = true;
+  if (coverRetryBtn) coverRetryBtn.hidden = true;
+  if (coverInfoEl) coverInfoEl.textContent = "Hoezen laden…";
+  let failed = false;
   try {
-    const records = await coverDb.all();
+    let records = await coverDb.all();
+    if (!records || !records.length) {
+      try { await migrateOldCovers(); records = await coverDb.all(); } catch {}
+    }
+    covers.forEach((c) => { if (c.url) URL.revokeObjectURL(c.url); });
     covers = (records || []).filter((r) => r && r.blob)
       .sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0))
       .map((r) => ({ id: r.id, name: r.name, size: r.size, origSize: r.origSize, keyword: r.keyword || "", addedAt: r.addedAt, blob: r.blob, url: URL.createObjectURL(r.blob) }));
-  } catch {
-    setCoverStatus("Hoezen laden lukte niet in deze browser.");
+    setCoverStatus(covers.length
+      ? "Tik op een hoes om het trefwoord in te vullen of aan te passen."
+      : "");
+  } catch (err) {
+    failed = true;
+    setCoverStatus("Hoezen laden lukte niet. Je muziek en hoezen staan nog op dit toestel; wis geen sitegegevens. Sluit andere vensters van de jukebox en probeer opnieuw.");
+    if (coverRetryBtn) coverRetryBtn.hidden = false;
+  } finally {
+    coversLoading = false;
+    try { renderCovers(); } catch {}
+    try { renderPlaylist(); } catch {}
+    try { updateNowPlayingCover(); } catch {}
+    if (failed && coverInfoEl && !covers.length) coverInfoEl.textContent = "Hoezen konden niet geladen worden.";
   }
-  renderCovers(); renderPlaylist(); updateNowPlayingCover();
 }
 function keywordFromFilename(name) {
   const base = String(name || "").replace(/\.[a-z0-9]+$/i, "").replace(/[_-]+/g, " ").trim();
@@ -391,7 +516,7 @@ function renderPendingCovers() {
   coverPendingEl.appendChild(actions);
 }
 function resizeImage(file) {
-  return new Promise((resolve) => {
+  const work = new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
@@ -408,12 +533,16 @@ function resizeImage(file) {
     img.onerror = () => { URL.revokeObjectURL(url); resolve(file); };
     img.src = url;
   });
+  // Blijft het verkleinen hangen, bewaar dan gewoon het origineel.
+  return withTimeout(work, 8000, "Verkleinen duurde te lang").catch(() => file);
 }
 async function savePendingCovers() {
   if (!pendingCovers.length) return;
+  const total = pendingCovers.length;
+  setCoverStatus(`Hoezen bewaren… 0 van ${total}`);
   await requestPersistence();
   const existing = new Set(covers.map((c) => c.name + "|" + (c.origSize || c.size)));
-  let added = 0, skipped = 0, failed = 0;
+  let added = 0, skipped = 0, failed = 0, done = 0;
   for (const p of pendingCovers) {
     const key = p.file.name + "|" + p.file.size;
     if (existing.has(key)) { skipped++; continue; }
@@ -426,6 +555,8 @@ async function savePendingCovers() {
       added++;
     } catch { failed++; }
     URL.revokeObjectURL(p.previewUrl);
+    done++;
+    setCoverStatus(`Hoezen bewaren… ${done} van ${total}`);
   }
   pendingCovers = [];
   renderPendingCovers(); renderCovers(); renderPlaylist(); updateNowPlayingCover();
@@ -497,21 +628,30 @@ function stopPlayback() {
   currentTitleEl.textContent = "Nog niets gekozen";
   if (currentCoverEl) { currentCoverEl.hidden = true; currentCoverEl.removeAttribute("src"); }
 }
-function playTrack(index) {
+async function playTrack(index) {
   if (index < 0 || index >= tracks.length) return;
   currentIndex = index;
   const track = tracks[index];
   if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
-  if (track.type === "local" && track.blob) {
-    currentObjectUrl = URL.createObjectURL(track.blob);
-    player.src = currentObjectUrl;
+  currentTitleEl.textContent = track.name;
+  updateNowPlayingCover();
+  renderPlaylist();
+  if (track.type === "local") {
+    // Audio pas nu uit de database halen (alleen dit ene nummer).
+    try {
+      const record = track.blob ? track : await library.get(track.id);
+      if (currentIndex !== index) return;
+      if (!record || !record.blob) { setStatus("Dit nummer kon niet uit de bibliotheek geladen worden."); return; }
+      currentObjectUrl = URL.createObjectURL(record.blob);
+      player.src = currentObjectUrl;
+    } catch {
+      setStatus("Dit nummer kon niet uit de bibliotheek geladen worden. Wis geen sitegegevens; probeer het opnieuw.");
+      return;
+    }
   } else {
     player.src = track.url;
   }
   player.play().catch(() => {});
-  currentTitleEl.textContent = track.name;
-  updateNowPlayingCover();
-  renderPlaylist();
 }
 fileInput.onchange = async () => {
   const files = Array.from(fileInput.files || []);
@@ -555,6 +695,7 @@ if (coverInput) coverInput.onchange = () => {
   renderPendingCovers();
   if (files.length) setCoverStatus("Vul per hoes een trefwoord in en tik op bewaren.");
 };
+if (coverRetryBtn) coverRetryBtn.onclick = () => { loadCovers(); };
 if (clearCoversBtn) clearCoversBtn.onclick = async () => {
   if (!covers.length) { setCoverStatus("Er zijn nog geen hoezen."); return; }
   if (!window.confirm(`Alle ${covers.length} hoezen verwijderen? Je muziek blijft staan.`)) return;
