@@ -1915,9 +1915,13 @@ async function cleanupCovers() {
 // releaseDate per nummer). Per artiest één zoekopdracht met entity=song en
 // ruime limit; titels worden genormaliseerd gematcht (zelfde normalisatie als
 // de hoezenkoppeling) en het vroegste releasejaar wint. Alleen matchen als de
-// artiestnaam klopt; bij twijfel geen jaar invullen. Tempo ±3,2 s per artiest
-// (iTunes-limiet ±20 zoekopdrachten/minuut); bij 429 pauzeren en verdergaan,
-// of netjes stoppen met behoud van voortgang. MusicBrainz gaf 503 tijdens het
+// artiestnaam klopt; bij twijfel geen jaar invullen. Snelheid: één iTunes-
+// zoekopdracht duurt zelf al ±3 s, dus vroeger (één artiest + 3,2 s pauze)
+// was dat maar ±10 artiesten/minuut. Nu zoeken 6 artiesten tegelijk met
+// 100 ms tussen de starts (live getest: 40 artiesten in ±16 s, geen 429).
+// Vraagt iTunes toch pauze (429), dan schakelt de app automatisch terug
+// naar 1 tegelijk met 3,2 s pauze en wacht ze eerst 30-60 s; gevonden
+// jaren blijven altijd bewaard. MusicBrainz gaf 503 tijdens het
 // testen en Deezer-zoekresultaten hebben geen releasedatum, dus alleen iTunes.
 // Resultaten + al gecontroleerde nummers staan in localStorage, zodat
 // stoppen/hervatten kan zonder opnieuw te zoeken. Alleen artiest- en
@@ -2014,7 +2018,7 @@ async function fetchTrackYears() {
     setYearsStatus("Je bent offline. Verbind met internet en tik opnieuw op Jaartallen ophalen.");
     return;
   }
-  const minutes = Math.max(1, Math.ceil(groups.length * 3.2 / 60));
+  const minutes = Math.max(1, Math.ceil(groups.length / 70));
   const ok = window.confirm(
     `Jaartallen zoeken voor ${trackCount} nummer${trackCount === 1 ? "" : "s"} van ${groups.length} artiest${groups.length === 1 ? "" : "en"}.\n\n` +
     "Per artiest wordt bij iTunes gezocht naar het jaartal van je nummers. Alleen artiest- en " +
@@ -2033,30 +2037,57 @@ async function fetchTrackYears() {
   let found = 0, notFound = 0, failed = 0, done = 0, ratePauses = 0;
   let offline = false, rateStopped = false;
   const total = groups.length;
-  try {
-    for (const entry of groups) {
-      if (yearFetchState.cancelled) break;
-      setYearsStatus(`Jaartallen ophalen… ${done} van ${total} artiesten · ${entry.artist} · ${found} gevonden`);
-      let byTitle = null;
-      while (byTitle === null) {
-        try {
-          byTitle = await findItunesYears(entry.artist, ctrl.signal);
-        } catch (err) {
-          if (yearFetchState.cancelled) break;
-          if (err && err.rateLimited) {
-            if (ratePauses >= 2) { rateStopped = true; break; }
-            ratePauses++;
-            setYearsStatus(`iTunes vraagt even pauze (te veel zoekopdrachten). 60 seconden wachten en dan verder met ${entry.artist}… Je kunt ook stoppen; opgehaalde jaren blijven bewaard.`);
-            await sleepCancellable(60000, ctrl.signal);
-            if (yearFetchState.cancelled) break;
-            continue;
-          }
-          if (navigator.onLine === false) { offline = true; break; }
-          failed += entry.tracks.length;
-          break;
-        }
+  // Adaptief tempo: snel parallel starten, bij 429 terugschakelen.
+  const queue = groups.slice();
+  let throttled = false;
+  let pauseUntil = 0;
+  let nextStartAt = 0;
+  let lastRender = 0;
+  const progress = (artist) => {
+    setYearsStatus(`Jaartallen ophalen… ${done} van ${total} artiesten${artist ? " · " + artist : ""} · ${found} gevonden`);
+    const now = Date.now();
+    if (now - lastRender > 2000) { lastRender = now; renderPlaylist(); }
+  };
+  async function waitForTurn(workerId) {
+    while (!yearFetchState.cancelled && !offline && !rateStopped) {
+      if (throttled && workerId > 0) return false;
+      const now = Date.now();
+      const startAt = Math.max(nextStartAt, pauseUntil);
+      if (now >= startAt) {
+        nextStartAt = now + (throttled ? 3200 : 100);
+        return true;
       }
-      if (yearFetchState.cancelled || offline || rateStopped) break;
+      await sleepCancellable(Math.min(startAt - now, 1000), ctrl.signal);
+    }
+    return false;
+  }
+  async function yearsWorker(workerId) {
+    while (!yearFetchState.cancelled && !offline && !rateStopped) {
+      if (throttled && workerId > 0) return; // na 429 nog maar één zoeker
+      const entry = queue.shift();
+      if (!entry) return;
+      progress(entry.artist);
+      if (!(await waitForTurn(workerId))) { queue.unshift(entry); return; }
+      let byTitle = null;
+      try {
+        byTitle = await findItunesYears(entry.artist, ctrl.signal);
+      } catch (err) {
+        if (yearFetchState.cancelled) return;
+        if (err && err.rateLimited) {
+          throttled = true;
+          // Meerdere zoekers kunnen tegelijk 429 krijgen: dat is één pauze.
+          if (Date.now() < pauseUntil) { queue.unshift(entry); continue; }
+          if (ratePauses >= 3) { rateStopped = true; queue.unshift(entry); return; }
+          ratePauses++;
+          const waitSec = ratePauses === 1 ? 30 : 60;
+          pauseUntil = Date.now() + waitSec * 1000;
+          setYearsStatus(`iTunes vraagt even pauze (te veel zoekopdrachten). ${waitSec} seconden wachten en dan rustiger verder… Je kunt ook stoppen; opgehaalde jaren blijven bewaard.`);
+          queue.unshift(entry);
+          continue;
+        }
+        if (navigator.onLine === false) { offline = true; queue.unshift(entry); return; }
+        failed += entry.tracks.length;
+      }
       if (byTitle !== null) {
         for (const t of entry.tracks) {
           const key = trackYearKey(t);
@@ -2073,13 +2104,11 @@ async function fetchTrackYears() {
         saveTrackYears();
       }
       done++;
-      setYearsStatus(`Jaartallen ophalen… ${done} van ${total} artiesten · ${found} gevonden`);
-      if (done % 5 === 0) renderPlaylist();
-      // Netjes tempo: iTunes staat ongeveer 20 zoekopdrachten per minuut toe.
-      if (done < total && !yearFetchState.cancelled) {
-        await sleepCancellable(3200, ctrl.signal);
-      }
+      progress("");
     }
+  }
+  try {
+    await Promise.all([0, 1, 2, 3, 4, 5].map((i) => yearsWorker(i)));
   } finally {
     const wasCancelled = yearFetchState && yearFetchState.cancelled;
     yearFetchState = null;
