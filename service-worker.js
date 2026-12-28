@@ -1,8 +1,8 @@
 "use strict";
-const CACHE = "kgb-jukebox-v13";
+const CACHE = "kgb-jukebox-v14";
 const ASSETS = ["./", "index.html", "style.css", "script.js", "manifest.json", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
 });
 self.addEventListener("activate", (event) => {
   event.waitUntil(caches.keys()
@@ -26,4 +26,11 @@ self.addEventListener("fetch", (event) => {
       return Response.error();
     })
   );
+});
+
+/* Updatebalk (2026-12-28): activeer pas na tik op 'Bijwerken'. */
+self.addEventListener("message", (event) => {
+  if (event.data && (event.data.type === "SKIP_WAITING" || event.data === "skipWaiting")) {
+    self.skipWaiting();
+  }
 });
