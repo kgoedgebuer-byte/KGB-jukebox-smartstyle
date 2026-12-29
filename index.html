@@ -16,7 +16,7 @@
     <header class="header">
       <div>
         <h1>KGB Jukebox</h1>
-        <p class="tagline">Full-option pastel speler in KGB-stijl</p>
+        <p class="tagline">🎵 Jouw muziek, verzoekjes en quiz — in KGB-stijl</p>
       </div>
       <div class="theme-picker" id="themePicker"></div>
     </header>
@@ -24,10 +24,11 @@
       <button class="theme-mode-btn" type="button" data-theme-mode="klassiek">Klassiek</button>
       <button class="theme-mode-btn" type="button" data-theme-mode="pastel">🌸 Pastel</button>
       <button class="theme-mode-btn" type="button" data-theme-mode="donker">🌙 Donker</button>
+      <button class="theme-mode-btn kleuren-btn" type="button" id="kleurenBtn" aria-expanded="false" aria-controls="pastelColors">🎨 Kleuren</button>
     </div>
-    <section class="card pastel-colors" id="pastelColors" aria-label="Pastelkleuren kiezen">
+    <section class="card pastel-colors" id="pastelColors" aria-label="Pastelkleuren kiezen" hidden>
       <h2>🌸 Pastelkleuren</h2>
-      <p class="hint">Tik een kleurbolletje aan. Je keuze blijft op dit toestel bewaard.</p>
+      <p class="hint">Tik een kleurbolletje aan. Je keuze blijft op dit toestel bewaard en werkt in de 🌸 Pastel-modus hierboven.</p>
       <p class="pastel-label">Achtergrond</p>
       <div class="pastel-swatches" id="pastelBgSwatches"></div>
       <label class="pastel-custom">Eigen achtergrondkleur <input type="color" id="pastelBgCustom" value="#FCE4EC" /></label>
@@ -174,8 +175,24 @@
       <p class="hint">Opent de Spotify-app of webplayer.</p>
       <button id="spotifyBtn" class="primary-btn" type="button">Open Spotify</button>
     </section>
+  <p class="versie">KGB Jukebox · versie 2026-12-29 · v15</p>
   </div>
   <script src="script.js"></script>
+<script>
+/* Compact kleurenpalet (2026-12-29): 🎨 Kleuren opent/sluit het pastel-paneel.
+   Alleen tonen/verbergen; gekozen kleuren en bibliotheek blijven ongemoeid. */
+(function(){
+  var btn=document.getElementById("kleurenBtn"), panel=document.getElementById("pastelColors");
+  if(!btn||!panel) return;
+  btn.addEventListener("click",function(){
+    var open=panel.hasAttribute("hidden");
+    if(open){ panel.removeAttribute("hidden"); } else { panel.setAttribute("hidden",""); }
+    btn.setAttribute("aria-expanded", open?"true":"false");
+    btn.classList.toggle("selected", open);
+    if(open) panel.scrollIntoView({behavior:"smooth",block:"nearest"});
+  });
+})();
+</script>
 
 <!-- Updatebalk: toont wanneer een nieuwe versie klaarstaat (2026-12-28) -->
 <script>

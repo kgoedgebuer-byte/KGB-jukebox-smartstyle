@@ -211,8 +211,10 @@ function initThemes() {
     themePicker.appendChild(dot);
   });
   currentDotTheme = current;
-  let mode = "pastel";
-  try { mode = localStorage.getItem("kgb_jukebox_theme_mode") || "pastel"; } catch {}
+  // Professionele standaard (2026-12-29): donker met pastel/neon lichtjes.
+  // Alleen voor wie nog geen keuze bewaarde; een bestaande keuze blijft staan.
+  let mode = "donker";
+  try { mode = localStorage.getItem("kgb_jukebox_theme_mode") || "donker"; } catch {}
   initPastelColors();
   document.querySelectorAll("[data-theme-mode]").forEach((b) => {
     b.onclick = () => applyThemeMode(b.dataset.themeMode);

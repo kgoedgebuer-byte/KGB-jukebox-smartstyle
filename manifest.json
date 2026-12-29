@@ -3,8 +3,8 @@
   "short_name": "Jukebox",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#e3f2ff",
-  "theme_color": "#3c7dff",
+  "background_color": "#121826",
+  "theme_color": "#121826",
   "icons": [
     {
       "src": "icon-192.png",

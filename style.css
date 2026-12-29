@@ -392,3 +392,36 @@ html[data-theme="pastel"] .pastel-colors { display: block; }
 .pastel-swatch.selected { box-shadow: 0 0 0 3px var(--accent-color); }
 .pastel-custom { display: flex; align-items: center; gap: 10px; font-size: 13px; margin-top: 10px; cursor: pointer; }
 .pastel-custom input[type="color"] { width: 52px; height: 36px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--btn-bg); padding: 2px; cursor: pointer; }
+
+/* --- Professionele afwerking (2026-12-29, v15) ---
+   Donker muziek-thema met pastel/neon lichtjes als standaard voor nieuwe
+   gebruikers; pastel- en klassiek-keuze van bestaande gebruikers blijft. */
+html[data-theme="donker"] {
+  --bg-gradient: radial-gradient(120% 60% at 50% -10%, rgba(124,77,255,.38), transparent 60%),
+    radial-gradient(90% 45% at 85% 0%, rgba(38,198,218,.28), transparent 55%),
+    radial-gradient(90% 45% at 10% 0%, rgba(244,143,177,.22), transparent 55%),
+    linear-gradient(180deg, #121826, #0d1220 55%, #141b2e);
+  --accent-color: #26c6da;
+  --accent-2: #f48fb1;
+  --accent-soft: #22354d;
+  --border-soft: #36466a;
+  --arch-border: #7c4dff;
+  --arch-glow: rgba(124,77,255,.35);
+  --bulb-sat: 95%;
+  --bulb-light: 68%;
+}
+.header { padding: 4px 2px 0; }
+h1 { letter-spacing: .02em; font-weight: 800; }
+.tagline { font-size: 13px; }
+.card { border-radius: 20px; box-shadow: 0 12px 28px rgba(8,12,24,.16); }
+html[data-theme="donker"] .card { box-shadow: 0 14px 32px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.05); }
+.now-playing { border: 2px solid var(--accent-2); box-shadow: 0 0 0 1px var(--accent-soft), 0 16px 36px rgba(8,12,24,.22); }
+.current-title { font-size: 16px; font-weight: 700; opacity: 1; }
+.controls-row button { padding: 12px 0; font-size: 20px; }
+.jukebox-arch { box-shadow: 0 -6px 24px var(--arch-glow); }
+.theme-mode-row { flex-wrap: wrap; }
+.theme-mode-btn { min-width: 70px; }
+.kleuren-btn { border-style: dashed; }
+.pastel-colors[hidden] { display: none !important; }
+.versie { text-align: center; font-size: 12px; opacity: .65; margin: 18px 0 0; }
+.pastel-colors:not([hidden]) { display: block; }
